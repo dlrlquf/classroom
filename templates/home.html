@@ -5,7 +5,11 @@
 {% block host_content %}
 <section class="home-class-panel">
     <h1>수업 반 선택</h1>
-    <p>반 카드를 선택한 뒤 수업 시작 버튼을 눌러 주세요.</p>
+    {% if class_started %}
+    <p>수업이 진행 중입니다.</p>
+    {% else %}
+    <p>반과 관리자 참가자(선택)를 정한 뒤 시작하세요. 참가자는 시작 전에도 접속할 수 있습니다.</p>
+    {% endif %}
     <div class="home-class-toolbar">
         <form id="home-class-create-form" class="settings-form">
             <label for="home-class-create-name">새 반 이름</label>
@@ -31,9 +35,18 @@
         {% endfor %}
     </div>
     <button id="home-start-class" type="button" class="item-btn"
-        {% if not selected_class %}disabled{% endif %}>수업 시작</button>
+        {% if not selected_class or class_started %}disabled{% endif %}>수업 시작</button>
+    <button id="home-stop-class" type="button" class="item-btn"
+        {% if not class_started %}hidden{% endif %}>수업 종료</button>
+    <label class="home-admin-select" for="admin-participant-select">
+        관리자 참가자
+        <select id="admin-participant-select">
+            <option value="">지정 안 함 (호스트만 관리자)</option>
+        </select>
+    </label>
     <p id="home-class-status" role="status" aria-live="polite">
-        {% if not classes %}먼저 자리 배치에서 반을 추가해 주세요.{% endif %}
+        {% if class_started %}수업이 진행 중입니다.
+        {% elif not classes %}먼저 자리 배치에서 반을 추가해 주세요.{% endif %}
     </p>
 </section>
 

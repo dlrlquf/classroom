@@ -6,6 +6,7 @@ const lobbyForm = document.querySelector('#join-form');
 const nameInput = document.querySelector('#name-input');
 const codeInputs = Array.from(document.querySelectorAll('.code-input'));
 const lobbyStatus = document.querySelector('#join-status');
+const adminSessionStatus = document.querySelector('#admin-session-status');
 
 function fillCodeInputs(value, startIndex = 0) {
     const digits = String(value).replace(/\D/g, '').slice(0, codeInputs.length - startIndex);
@@ -83,6 +84,7 @@ let unmountCurrent = null;
 let renderToken = 0;
 let currentApp = null;
 let statusPollTimer = null;
+let pendingJoin = null;
 
 // 앱 스크립트가 자신의 mount 함수를 등록한다. mount는 정리(unmount) 함수를 반환한다.
 function registerUserApp(appId, mount) {
@@ -142,7 +144,7 @@ function clearApp() {
     appRoot.replaceChildren();
 }
 
-async function showApp(appId) {
+function showApp(appId) {
     const token = ++renderToken;
     currentApp = appId;
     clearApp();
@@ -150,15 +152,17 @@ async function showApp(appId) {
         appRoot.appendChild(idleTemplate.content.cloneNode(true));
         return;
     }
-    try {
-        const [html] = await Promise.all([loadFragment(appId), loadScript(appId)]);
-        if (token !== renderToken) return;
-        appRoot.innerHTML = html;
-        unmountCurrent = userApps[appId](appRoot) || null;
-    } catch (error) {
-        if (token !== renderToken) return;
-        appRoot.textContent = '앱 화면을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
-    }
+    Promise.all([loadFragment(appId), loadScript(appId)])
+        .then((results) => {
+            if (token !== renderToken) return;
+            appRoot.innerHTML = results[0];
+            unmountCurrent = userApps[appId](appRoot) || null;
+        })
+        .catch(() => {
+            if (token !== renderToken) return;
+            appRoot.textContent =
+                '앱 화면을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
+        });
 }
 
 function enterApp(appId) {
@@ -172,18 +176,21 @@ function stopWaitingForClass() {
     statusPollTimer = null;
 }
 
-async function pollClassStatus() {
-    try {
-        const response = await fetch('/class-status', { cache: 'no-store' });
-        if (!response.ok) throw new Error('class status ' + response.status);
-        const status = await response.json();
-        if (!status.started) return;
-        stopWaitingForClass();
-        socket.connect();
-    } catch (error) {
-        lobbyStatus.textContent = '수업 시작 여부를 확인하지 못했습니다.';
-        lobbyStatus.classList.add('error');
-    }
+function pollClassStatus() {
+    return fetch('/class-status', { cache: 'no-store' })
+        .then((response) => {
+            if (!response.ok) throw new Error('class status ' + response.status);
+            return response.json();
+        })
+        .then((status) => {
+            if (!status.started) return;
+            stopWaitingForClass();
+            socket.connect();
+        })
+        .catch(() => {
+            lobbyStatus.textContent = '수업 시작 여부를 확인하지 못했습니다.';
+            lobbyStatus.classList.add('error');
+        });
 }
 
 function startWaitingForClass() {
@@ -191,6 +198,7 @@ function startWaitingForClass() {
     lobbyStatus.textContent = '호스트가 수업을 시작하면 자동으로 연결됩니다.';
     lobbyStatus.classList.remove('error');
     statusPollTimer = window.setInterval(pollClassStatus, 1000);
+    if (!socket.connected) socket.connect();
     pollClassStatus();
 }
 
@@ -222,9 +230,15 @@ if (savedSession) {
 
 lobbyForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    lobbyStatus.classList.remove('error');
     if (!socket.connected) {
-        lobbyStatus.textContent = '호스트가 수업을 아직 시작하지 않았습니다.';
-        lobbyStatus.classList.add('error');
+        pendingJoin = {
+            name: nameInput.value.trim(),
+            code: codeInputs.map((input) => input.value).join('')
+        };
+        lobbyStatus.textContent = '서버에 연결하는 중입니다...';
+        lobbyStatus.classList.remove('error');
+        socket.connect();
         return;
     }
     joinLobby(
@@ -238,10 +252,47 @@ socket.on('app_changed', (data) => {
     enterApp(data.app);
 });
 
+socket.on('class_started', (data) => {
+    if (!lobbyPanel.hidden) return;
+    enterApp(data.app);
+});
+
+socket.on('admin_granted', (data) => {
+    fetch('/admin-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: data.token })
+    })
+        .then((response) => {
+            if (!response.ok) throw new Error('admin session ' + response.status);
+            adminSessionStatus.textContent = '관리자 화면으로 이동합니다.';
+            adminSessionStatus.hidden = false;
+            window.location.replace(adminHomeUrl);
+        })
+        .catch(() => {
+            adminSessionStatus.textContent =
+                '관리자 화면 권한을 설정하지 못했습니다. 다시 접속해 주세요.';
+            adminSessionStatus.classList.add('error');
+            adminSessionStatus.hidden = false;
+        });
+});
+
 socket.on('connect', () => {
     stopWaitingForClass();
     const session = loadSession();
-    if (session) joinLobby(session.name, session.code);
+    if (session) {
+        joinLobby(session.name, session.code);
+    } else if (pendingJoin) {
+        const { name, code } = pendingJoin;
+        pendingJoin = null;
+        joinLobby(name, code);
+    }
+});
+
+socket.on('connect_error', () => {
+    lobbyStatus.textContent =
+        '서버에 연결하지 못했습니다. 네트워크와 접속 주소를 확인해 주세요.';
+    lobbyStatus.classList.add('error');
 });
 
 socket.on('class_stopped', () => {
@@ -257,3 +308,5 @@ if (initialClassStarted) {
 } else {
     startWaitingForClass();
 }
+
+lobbyForm.dataset.jsReady = 'true';

@@ -9,6 +9,7 @@ from flask import Flask
 
 import lobby
 import question
+import routes
 from database import close_db, get_db, init_app
 
 
@@ -27,6 +28,10 @@ class QuestionTests(unittest.TestCase):
                 CREATE TABLE seating_classes (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL
+                );
+                CREATE TABLE settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
                 );
                 CREATE TABLE question_sessions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,11 +58,21 @@ class QuestionTests(unittest.TestCase):
             db.commit()
         self.addCleanup(self.temp_dir.cleanup)
 
-    def test_user_join_is_blocked_before_class_starts(self):
+    def test_user_can_join_before_class_starts(self):
+        users = {}
         with (
             self.app.test_request_context(),
-            patch.multiple(lobby, _class_started=False, _selected_class_id=1),
+            patch.multiple(
+                lobby,
+                _class_started=False,
+                _selected_class_id=1,
+                _users=users,
+            ),
             patch.object(lobby, "request", SimpleNamespace(sid="user-sid")),
+            patch("lobby.events.join_game", return_value=None),
+            patch("lobby._broadcast_participants"),
+            patch("truefalse.broadcast_state"),
+            patch("crafting.broadcast_state"),
         ):
             result = lobby.on_user_join(
                 {
@@ -67,8 +82,77 @@ class QuestionTests(unittest.TestCase):
                 }
             )
 
-        self.assertFalse(result["ok"])
-        self.assertIn("아직 시작하지", result["message"])
+        self.assertTrue(result["ok"])
+        self.assertIsNone(users["1234567890123456"]["class_id"])
+
+    def test_class_start_grants_admin_to_selected_online_participant(self):
+        client_id = "1234567890123456"
+        users = {
+            client_id: {
+                "name": "홍길동",
+                "sid": "user-sid",
+                "online": True,
+                "class_id": None,
+            }
+        }
+        with (
+            self.app.app_context(),
+            self.app.test_request_context(),
+            patch.multiple(
+                lobby,
+                _class_started=False,
+                _selected_class_id=None,
+                _admin_client_id=None,
+                _host_view_path=None,
+                _users=users,
+                _active_app=None,
+            ),
+            patch("routes._is_admin_ip_allowed", return_value=True),
+            patch.object(lobby, "request", SimpleNamespace(sid="host-sid")),
+            patch("lobby.events.join_game", return_value=None),
+            patch("lobby.socketio.emit") as emit,
+        ):
+            result = lobby.on_lobby_start_class(
+                {"class_id": 1, "admin_client_id": client_id}
+            )
+            token = users[client_id]["admin_token"]
+            self.assertTrue(lobby.is_admin_session(client_id, token))
+            self.assertFalse(lobby.is_admin_session(client_id, "invalid"))
+            self.assertEqual(lobby.get_host_view_path(), "/admin-home")
+
+        self.assertTrue(result["ok"])
+        self.assertIn(
+            ("admin_granted", {"token": token}),
+            [call.args[:2] for call in emit.call_args_list],
+        )
+
+    def test_class_stop_event_ends_session_and_clears_active_app(self):
+        with (
+            patch("routes._is_admin_ip_allowed", return_value=True),
+            patch.object(lobby, "is_class_started", return_value=True),
+            patch.object(lobby, "stop_class") as stop,
+            patch.object(lobby, "set_active_app") as set_active_app,
+        ):
+            result = lobby.on_lobby_stop_class()
+
+        self.assertEqual(result, {"ok": True, "class_started": False})
+        stop.assert_called_once_with()
+        set_active_app.assert_called_once_with(None)
+
+    def test_opening_home_does_not_end_the_class(self):
+        with (
+            self.app.test_request_context("/"),
+            patch("routes.render_template", return_value="home"),
+            patch("lobby.get_class_list", return_value=[]),
+            patch("lobby.get_selected_class", return_value=None),
+            patch("lobby.stop_class") as stop,
+            patch("routes.set_active_app") as set_active_app,
+        ):
+            result = routes.home()
+
+        self.assertEqual(result, "home")
+        stop.assert_not_called()
+        set_active_app.assert_not_called()
 
     def test_question_is_saved_to_active_session(self):
         with (

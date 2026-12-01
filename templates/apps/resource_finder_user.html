@@ -1,0 +1,15 @@
+<section class="resource-finder-user">
+    <h1>자원 찾기</h1>
+    <p id="resource-finder-user-status" role="status" aria-live="polite">
+        호스트가 진행을 시작하기를 기다리는 중입니다.
+    </p>
+    <div id="resource-finder-options" class="resource-finder-options" hidden>
+        {% for resource in resource_choices %}
+        <button type="button" class="resource-finder-option"
+            data-resource-choice="{{ resource.id }}" aria-pressed="false">
+            <span class="resource-finder-icon" aria-hidden="true">{{ resource.icon }}</span>
+            <span>{{ resource.name }}</span>
+        </button>
+        {% endfor %}
+    </div>
+</section>

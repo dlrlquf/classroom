@@ -84,7 +84,12 @@ def on_seating_sync(data=None):
     db = get_db()
     classes = _class_list(db)
     if class_id is None:
-        class_id = classes[0]["id"] if classes else None
+        selected_class_id = lobby.get_selected_class_id()
+        available_class_ids = {class_info["id"] for class_info in classes}
+        if selected_class_id in available_class_ids:
+            class_id = selected_class_id
+        elif classes:
+            class_id = classes[0]["id"]
     elif isinstance(class_id, bool) or not isinstance(class_id, int):
         return _error("반 정보가 올바르지 않습니다.")
     class_data = _class_data(db, class_id) if class_id is not None else None

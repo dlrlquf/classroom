@@ -9,4 +9,44 @@
         <strong id="crafting-my-team-name"></strong>
         <ul id="crafting-my-team-members"></ul>
     </section>
+    <section id="crafting-preparation" hidden>
+        <h2>물건 선택</h2>
+        <p>만들 물건을 서로 다르게 8개 선택한 뒤 저장하세요.</p>
+        <p id="crafting-goods-count" role="status" aria-live="polite"></p>
+        <div id="crafting-goods-list" class="crafting-goods-list"></div>
+        <button type="button" id="crafting-goods-save" class="item-btn">
+            선택 저장
+        </button>
+    </section>
+    <section id="crafting-game" hidden>
+        <h2 id="crafting-game-team"></h2>
+        <p id="crafting-game-status" role="status" aria-live="polite"></p>
+        <button type="button" id="crafting-draw" class="item-btn" disabled>
+            자원 뽑기
+        </button>
+        <section id="crafting-pending-action" hidden>
+            <h3 id="crafting-pending-resource"></h3>
+            <button type="button" id="crafting-use-energy" class="item-btn">
+                에너지로 만들기
+            </button>
+            <button type="button" id="crafting-craft-product" class="item-btn">
+                물건 만들기
+            </button>
+            <button type="button" id="crafting-keep-resource" class="item-btn">
+                보관하기
+            </button>
+        </section>
+        <section>
+            <h3>보관한 자원 (사용 불가)</h3>
+            <ul id="crafting-held-resources"></ul>
+        </section>
+        <section>
+            <h3>만든 물건</h3>
+            <ul id="crafting-made-products"></ul>
+        </section>
+        <section>
+            <h3>팀원별 결과</h3>
+            <ul id="crafting-team-scores"></ul>
+        </section>
+    </section>
 </section>

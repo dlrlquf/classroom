@@ -27,7 +27,12 @@
         <button type="submit" class="item-btn">입장</button>
     </form>
     <p id="join-status" role="status" aria-live="polite">이름과 접속 코드를 입력하세요.</p>
+    <p id="open-in-chrome-help" hidden>
+        <a id="open-in-chrome" href="#">Chrome에서 열기</a>
+    </p>
 </section>
+
+<p id="admin-session-status" role="status" aria-live="polite" hidden></p>
 
 {# 호스트가 앱을 고르면 해당 앱 화면이 이 영역에 교체되어 들어온다. #}
 <div id="app-root"></div>
@@ -41,10 +46,50 @@
 {% block scripts %}
 <script>
     const initialClassStarted = {{ class_started | tojson }};
+    const adminHomeUrl = {{ url_for('main.admin_home') | tojson }};
     const userAppScriptUrls = {
         landgrab: {{ url_for('landgrab.static', filename='js/landgrab_user.js') | tojson }}
     };
 </script>
+<script>
+    (() => {
+        const form = document.querySelector('#join-form');
+        const status = document.querySelector('#join-status');
+        const userAgent = navigator.userAgent || '';
+        const openInChromeHelp = document.querySelector('#open-in-chrome-help');
+        if (/Android/i.test(userAgent) && /(NAVER|Whale|;\s*wv\))/i.test(userAgent)) {
+            const link = document.querySelector('#open-in-chrome');
+            const currentUrl = location.protocol + '//' + location.host
+                + location.pathname + location.search;
+            link.href = 'intent://' + location.host + location.pathname
+                + location.search + '#Intent;scheme='
+                + location.protocol.replace(':', '')
+                + ';package=com.android.chrome;S.browser_fallback_url='
+                + encodeURIComponent(currentUrl) + ';end';
+            openInChromeHelp.hidden = false;
+        }
+        form.addEventListener('submit', (event) => {
+            if (form.dataset.jsReady === 'true') return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const root = document.documentElement.dataset;
+            if (root.socketIoFailed === 'true') {
+                status.textContent =
+                    '연결 기능을 불러오지 못했습니다. 페이지를 새로고침해 주세요.';
+            } else if (root.userScriptFailed === 'true') {
+                status.textContent =
+                    '입장 화면 스크립트를 불러오지 못했습니다. 페이지를 새로고침해 주세요.';
+            } else if (root.userScriptError) {
+                status.textContent = '입장 화면 초기화 오류: ' + root.userScriptError;
+            } else {
+                status.textContent =
+                    '입장 기능을 불러오지 못했습니다. 페이지를 새로고침해 주세요.';
+            }
+            status.classList.add('error');
+        }, true);
+    })();
+</script>
 <script src="{{ url_for('landgrab.static', filename='js/landgrab_map.js') }}"></script>
-<script src="{{ url_for('static', filename='js/user.js') }}"></script>
+<script src="{{ url_for('static', filename='js/user.js', v='4') }}"
+    onerror="document.documentElement.dataset.userScriptFailed = 'true'"></script>
 {% endblock %}

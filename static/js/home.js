@@ -2,11 +2,14 @@ const classList = document.querySelector('#home-class-list');
 const createForm = document.querySelector('#home-class-create-form');
 const createName = document.querySelector('#home-class-create-name');
 const startButton = document.querySelector('#home-start-class');
+const stopButton = document.querySelector('#home-stop-class');
 const classStatus = document.querySelector('#home-class-status');
-const joinInfo = document.querySelector('#join-info');
+const adminParticipantSelect = document.querySelector('#admin-participant-select');
 let selectedClassId = classList.dataset.selectedClassId
     ? Number(classList.dataset.selectedClassId)
     : null;
+let startRequested = false;
+let stopRequested = false;
 
 function setStatus(message, isError = false) {
     classStatus.textContent = message;
@@ -18,7 +21,7 @@ function selectCard(card) {
         item.classList.toggle('selected', item === card);
     });
     selectedClassId = Number(card.dataset.classId);
-    startButton.disabled = false;
+    startButton.disabled = classStarted;
     setStatus(`${card.querySelector('.home-class-name').textContent} 반을 선택했습니다.`);
 }
 
@@ -68,6 +71,7 @@ async function createClass() {
         classList.appendChild(createClassCard(result.class));
         createName.value = '';
         setStatus(`${result.class.name} 반을 추가했습니다.`);
+        window.refreshHostViews();
     } catch (error) {
         setStatus('반을 추가하는 동안 연결 오류가 발생했습니다.', true);
     }
@@ -93,6 +97,7 @@ async function updateClassName(card) {
         }
         name.textContent = result.class.name;
         setStatus(`${result.class.name} 반 이름을 수정했습니다.`);
+        window.refreshHostViews();
     } catch (error) {
         setStatus('반 이름을 수정하는 동안 연결 오류가 발생했습니다.', true);
     }
@@ -114,28 +119,54 @@ async function deleteClass(card) {
         card.remove();
         if (deletedId === selectedClassId) {
             selectedClassId = null;
-            startButton.disabled = true;
+            startButton.disabled = classStarted || !selectedClassId;
         }
         setStatus(`${name} 반을 삭제했습니다.`);
+        window.refreshHostViews();
     } catch (error) {
         setStatus('반을 삭제하는 동안 연결 오류가 발생했습니다.', true);
     }
 }
 
-function selectCurrentClass() {
+function startCurrentClass() {
     if (!selectedClassId) return;
-    socket.emit('lobby_select_class', { class_id: selectedClassId }, (response) => {
+    socket.emit('lobby_start_class', {
+        class_id: selectedClassId,
+        admin_client_id: adminParticipantSelect.value || null
+    }, (response) => {
         if (!response || !response.ok) {
             setStatus(
                 (response && response.message) || '반을 선택하지 못했습니다.',
                 true
             );
+            startRequested = false;
             startButton.disabled = false;
             return;
         }
+        startRequested = false;
         classStarted = true;
+        startButton.disabled = true;
         setStatus(`${response.class.name} 반으로 수업을 시작했습니다.`);
-        joinInfo.hidden = false;
+        window.location.replace('/admin-home');
+    });
+}
+
+function stopCurrentClass() {
+    socket.emit('lobby_stop_class', {}, (response) => {
+        stopRequested = false;
+        if (!response || !response.ok) {
+            stopButton.disabled = false;
+            setStatus(
+                (response && response.message) || '수업을 종료하지 못했습니다.',
+                true
+            );
+            return;
+        }
+        classStarted = false;
+        stopButton.hidden = true;
+        stopButton.disabled = false;
+        startButton.disabled = !selectedClassId;
+        setStatus('수업을 종료했습니다.');
     });
 }
 
@@ -164,16 +195,51 @@ startButton.addEventListener('click', () => {
         return;
     }
     startButton.disabled = true;
+    startRequested = true;
     setStatus('수업 연결을 시작하는 중입니다...');
     if (socket.connected) {
-        selectCurrentClass();
+        startCurrentClass();
     } else {
         socket.connect();
     }
 });
 
-socket.on('connect', selectCurrentClass);
-socket.on('connect_error', () => {
-    startButton.disabled = !selectedClassId;
-    setStatus('수업 연결을 시작하지 못했습니다.', true);
+stopButton.addEventListener('click', () => {
+    if (!classStarted || stopRequested) return;
+    stopButton.disabled = true;
+    stopRequested = true;
+    setStatus('수업을 종료하는 중입니다...');
+    if (socket.connected) {
+        stopCurrentClass();
+    } else {
+        socket.connect();
+    }
 });
+
+socket.on('connect', () => {
+    if (startRequested) startCurrentClass();
+    if (stopRequested) stopCurrentClass();
+});
+socket.on('connect_error', () => {
+    if (startRequested) {
+        startRequested = false;
+        startButton.disabled = !selectedClassId;
+        setStatus('수업을 시작하지 못했습니다.', true);
+    }
+    if (stopRequested) {
+        stopRequested = false;
+        stopButton.disabled = false;
+        setStatus('수업을 종료하지 못했습니다.', true);
+    }
+});
+
+socket.on('class_stopped', () => {
+    classStarted = false;
+    stopRequested = false;
+    stopButton.hidden = true;
+    stopButton.disabled = false;
+    startButton.disabled = !selectedClassId;
+    setStatus('수업이 종료되었습니다.');
+});
+
+socket.connect();

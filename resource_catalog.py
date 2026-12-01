@@ -1,0 +1,18 @@
+RESOURCE_CHOICES = (
+    {"id": "bean", "name": "콩", "icon": "🫘"},
+    {"id": "sand", "name": "모래", "icon": "🏜️"},
+    {"id": "water", "name": "물", "icon": "💧"},
+    {"id": "sheep", "name": "양", "icon": "🐑"},
+    {"id": "coal", "name": "석탄", "icon": "⚫"},
+    {"id": "iron", "name": "철", "icon": "⛓️"},
+    {"id": "corn", "name": "옥수수", "icon": "🌽"},
+    {"id": "tree", "name": "나무", "icon": "🌳"},
+    {"id": "seawater", "name": "바닷물", "icon": "🌊"},
+    {"id": "stone", "name": "돌", "icon": "🪨"},
+    {"id": "soil", "name": "흙", "icon": "🟫"},
+    {"id": "copper", "name": "구리", "icon": "🟠"},
+    {"id": "cotton", "name": "목화", "icon": "☁️"},
+    {"id": "fish", "name": "물고기", "icon": "🐟"},
+    {"id": "oil", "name": "석유", "icon": "🛢️"},
+    {"id": "gold", "name": "금", "icon": "🪙"},
+)

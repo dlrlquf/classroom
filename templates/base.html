@@ -10,8 +10,8 @@
 <body class="{{ 'user-page' if request.endpoint == 'main.user' else 'host-page' }}">
     {% if request.endpoint != 'main.user' %}
     {% include 'header.html' %}
-    <div class="host-layout{{ ' no-sidebar' if request.endpoint == 'main.home' }}">
-        {% if request.endpoint != 'main.home' %}{% include 'user_list.html' %}{% endif %}
+    <div class="host-layout{{ ' no-sidebar' if request.endpoint in ('main.home', 'main.admin_home') }}">
+        {% if request.endpoint not in ('main.home', 'main.admin_home') %}{% include 'user_list.html' %}{% endif %}
         <main>
             {% block host_content %}{% endblock %}
         </main>
@@ -22,10 +22,22 @@
         {% block user_content %}{% endblock %}
     </main>
     {% endif %}
-    <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
-    <script>const socket = io({
-        autoConnect: {{ 'false' if request.endpoint in ('main.home', 'main.user') else 'true' }}
-    });</script>
+    {% if request.endpoint == 'main.user' %}
+    <script>
+        window.addEventListener('error', (event) => {
+            const source = event.filename
+                ? event.filename.split('/').pop()
+                : '';
+            document.documentElement.dataset.userScriptError =
+                [event.message, source, event.lineno].filter(Boolean).join(' | ');
+        });
+    </script>
+    {% endif %}
+    <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"
+        {% if request.endpoint == 'main.user' %}
+        onerror="document.documentElement.dataset.socketIoFailed = 'true'"
+        {% endif %}></script>
+    <script>const socket = io({ autoConnect: false });</script>
     {% if request.endpoint != 'main.user' %}
     <script>
         let classStarted = {{ class_started | default(false) | tojson }};
@@ -42,6 +54,8 @@
     </script>
     {% endif %}
     {% if request.endpoint != 'main.user' %}
+    <script src="{{ url_for('static', filename='js/join_info.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/host_sync.js') }}"></script>
     <script src="{{ url_for('static', filename='js/participants.js') }}"></script>
     {% endif %}
     {% block scripts %}{% endblock %}

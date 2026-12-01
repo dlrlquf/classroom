@@ -3,6 +3,36 @@ const adminStatus = document.querySelector('#admin-status');
 const statisticsSection = document.querySelector('#admin-statistics');
 const statisticsContent = document.querySelector('#statistics-content');
 const roundStatistics = document.querySelector('#round-statistics');
+const drawingPreview = document.querySelector('#drawing-preview');
+const drawingCanvas = document.querySelector('#host-drawing-canvas');
+const drawingContext = drawingCanvas.getContext('2d');
+let lastDrawingPoint = null;
+
+function drawStroke(stroke, previousPoint) {
+    drawingContext.save();
+    drawingContext.strokeStyle = stroke.color;
+    drawingContext.lineWidth = stroke.width;
+    drawingContext.lineCap = 'round';
+    drawingContext.lineJoin = 'round';
+    stroke.points.forEach((point, index) => {
+        const from = index === 0 ? (stroke.begin ? point : previousPoint) : stroke.points[index - 1];
+        if (!from) return;
+        drawingContext.beginPath();
+        drawingContext.moveTo(from[0], from[1]);
+        drawingContext.lineTo(point[0], point[1]);
+        drawingContext.stroke();
+    });
+    drawingContext.restore();
+}
+
+function replaceDrawing(strokes) {
+    drawingContext.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+    lastDrawingPoint = null;
+    strokes.forEach((stroke) => {
+        drawStroke(stroke, null);
+        lastDrawingPoint = stroke.points[stroke.points.length - 1];
+    });
+}
 
 function renderStatistics(statistics) {
     statisticsSection.hidden = false;
@@ -28,6 +58,7 @@ function renderState(state) {
     const players = state.players || [];
     startButton.disabled = players.length < 2 || state.phase === 'playing';
     startButton.textContent = state.phase === 'finished' ? '다시 시작' : '게임 시작';
+    drawingPreview.hidden = state.phase !== 'playing';
     if (state.phase === 'playing') {
         adminStatus.textContent = state.theme + ' 테마로 게임 중입니다.';
     } else if (state.phase === 'finished') {
@@ -61,6 +92,15 @@ socket.on('game_finished', (data) => {
 socket.on('round_started', (round) => {
     adminStatus.textContent = '라운드 ' + round.number + ' / ' + round.total
         + ' · ' + round.drawer_name + '님이 그림을 그리고 있습니다.';
+    replaceDrawing([]);
+});
+socket.on('drawing_cleared', () => replaceDrawing([]));
+socket.on('drawing_state', (data) => replaceDrawing(data.strokes));
+socket.on('drawing_strokes', (data) => {
+    data.strokes.forEach((stroke) => {
+        drawStroke(stroke, stroke.begin ? null : lastDrawingPoint);
+        lastDrawingPoint = stroke.points[stroke.points.length - 1];
+    });
 });
 
 startButton.addEventListener('click', () => {

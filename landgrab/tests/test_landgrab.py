@@ -370,7 +370,7 @@ class MapSizeTests(unittest.TestCase):
             patch("landgrab._ai_take_turn_locked", return_value=True) as turn,
         ):
             landgrab._ai_loop(1)
-        turn.assert_called_once_with("ai:1")
+        turn.assert_called_once_with("ai:1", set())
         landgrab._broadcast_locked_state.assert_called_once()
         self.assertEqual(sleeps, [10, 10])
 
@@ -1209,6 +1209,94 @@ class MapSizeTests(unittest.TestCase):
                 r = row - height // 2
                 q = column - width // 2 - r // 2
                 self.assertIn(landgrab._make_map(width, height, mode)[(q, r)]["terrain"], terrain_types)
+
+class IncrementalStateTests(unittest.TestCase):
+    def setUp(self):
+        self.state = patch.multiple(
+            landgrab,
+            _game_id=1,
+            _phase="running",
+            _resource_interval=60,
+            _cost_increase_rate=10,
+            _map_width=3,
+            _map_height=1,
+            _map_wrap=False,
+            _next_resource_at=None,
+            _tiles={
+                (0, 0): {
+                    "q": 0, "r": 0, "terrain": "grass",
+                    "owner": "human", "building": "city",
+                },
+                (1, 0): {
+                    "q": 1, "r": 0, "terrain": "grass",
+                    "owner": None, "building": None,
+                },
+                (2, 0): {
+                    "q": 2, "r": 0, "terrain": "grass",
+                    "owner": "other", "building": "city",
+                },
+            },
+            _players={
+                "human": {
+                    "name": "참가자", "resources": dict(landgrab.STARTING_RESOURCES),
+                    "start": (0, 0), "eliminated": False,
+                },
+                "other": {
+                    "name": "다른 참가자", "resources": dict(landgrab.STARTING_RESOURCES),
+                    "start": (2, 0), "eliminated": False,
+                },
+            },
+            _port_links=set(),
+        )
+        self.state.start()
+        self.addCleanup(self.state.stop)
+        emit = patch("landgrab.socketio.emit")
+        self.emit = emit.start()
+        self.addCleanup(emit.stop)
+
+    def test_resource_updates_exclude_map_tiles(self):
+        landgrab._broadcast_locked_state(resource_only=True)
+        events = [call.args[0] for call in self.emit.call_args_list]
+        self.assertIn("landgrab_host_update", events)
+        user_update = next(
+            call.args[1] for call in self.emit.call_args_list
+            if call.args[0] == "landgrab_user_update"
+        )
+        self.assertNotIn("tiles", user_update)
+        self.assertIn("resources", user_update)
+
+    def test_decision_updates_only_include_changed_tiles(self):
+        previous_active = landgrab._active_tiles_locked()
+        landgrab._tiles[(1, 0)]["owner"] = "human"
+        landgrab._tiles[(1, 0)]["building"] = "farm"
+        landgrab._broadcast_locked_state(
+            changed_positions={(1, 0)},
+            previous_active=previous_active,
+            actor_id="human",
+        )
+        host_update = next(
+            call.args[1] for call in self.emit.call_args_list
+            if call.args[0] == "landgrab_host_update"
+        )
+        self.assertEqual([(tile["q"], tile["r"]) for tile in host_update["tiles"]], [(1, 0)])
+        user_update = next(
+            call.args[1] for call in self.emit.call_args_list
+            if call.args[0] == "landgrab_user_update"
+        )
+        self.assertEqual([(tile["q"], tile["r"]) for tile in user_update["tiles"]], [(1, 0)])
+        self.assertFalse(user_update["tiles"][0]["is_owned"])
+        self.assertNotIn("tiles", landgrab._user_update_locked("human"))
+
+    def test_stopping_game_keeps_map_out_of_updates(self):
+        with patch("landgrab._is_host", return_value=True):
+            response = landgrab.on_landgrab_stop()
+        self.assertTrue(response["ok"])
+        self.assertNotIn("tiles", response)
+        self.assertEqual(response["phase"], "ended")
+        for call in self.emit.call_args_list:
+            if call.args[0] in ("landgrab_host_update", "landgrab_user_update"):
+                self.assertNotIn("tiles", call.args[1])
+
 
 if __name__ == "__main__":
     unittest.main()

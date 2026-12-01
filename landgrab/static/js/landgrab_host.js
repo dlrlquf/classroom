@@ -16,6 +16,8 @@ const optionSection = document.querySelector('#landgrab-option');
 const mapRenderer = createLandgrabMapRenderer(hostMap, 38, 7, 12);
 let countriesLoaded = false;
 let currentCountry = null;
+let hostState = null;
+let pendingHostUpdates = [];
 
 function updateCountryOption() {
     countryOption.hidden = mapGenerationInput.value !== 'country';
@@ -49,7 +51,8 @@ fetch(countryInput.dataset.url)
         hostStatus.textContent = '국가 목록을 불러오지 못했습니다. 다시 접속해 주세요.';
     });
 
-function renderHostState(state) {
+function renderHostState(state, renderTiles = true) {
+    hostState = state;
     const resourceNames = state.resource_names;
     const resourceIcons = state.resource_icons;
     document.querySelectorAll('[data-landgrab-resource]').forEach((element) => {
@@ -69,7 +72,7 @@ function renderHostState(state) {
         item.appendChild(document.createTextNode(terrain.movable ? ' · 이동 가능' : ' · 이동 불가'));
         terrainList.appendChild(item);
     });
-    mapRenderer.render(state.tiles || [], state.map_width, state.map_wrap);
+    if (renderTiles) mapRenderer.render(state.tiles || [], state.map_width, state.map_wrap);
     optionSection.style.display = state.phase === 'running' ? 'none' : '';
     playerList.replaceChildren();
     (state.players || []).forEach((player) => {
@@ -126,17 +129,49 @@ function renderHostState(state) {
     updateCountryOption();
 }
 
-socket.on('connect', () => {
+function renderHostUpdate(update) {
+    if (!hostState) {
+        pendingHostUpdates.push(update);
+        return;
+    }
+    const tileUpdates = update.tiles || [];
+    let tiles = hostState.tiles;
+    if (tileUpdates.length) {
+        const tilesByPosition = new Map((hostState.tiles || []).map((tile) =>
+            [tile.q + ',' + tile.r, tile]
+        ));
+        tileUpdates.forEach((tile) =>
+            tilesByPosition.set(tile.q + ',' + tile.r, tile)
+        );
+        tiles = Array.from(tilesByPosition.values());
+    }
+    renderHostState({
+        ...hostState,
+        ...update,
+        tiles
+    }, Boolean(tileUpdates.length));
+}
+
+function renderHostSnapshot(state) {
+    renderHostState(state);
+    pendingHostUpdates.forEach(renderHostUpdate);
+    pendingHostUpdates = [];
+}
+
+function syncHostState() {
     socket.emit('landgrab_sync', (response) => {
-        if (response && response.ok) renderHostState(response);
+        if (response && response.ok) renderHostSnapshot(response);
         else {
             hostStatus.textContent = (response && response.message) ||
                 '게임 상태를 불러오지 못했습니다.';
             startButton.style.visibility = 'hidden';
         }
     });
-});
-socket.on('landgrab_host_state', renderHostState);
+}
+socket.on('connect', syncHostState);
+if (socket.connected) syncHostState();
+socket.on('landgrab_host_state', renderHostSnapshot);
+socket.on('landgrab_host_update', renderHostUpdate);
 
 mapGenerationInput.addEventListener('change', updateCountryOption);
 
@@ -174,6 +209,6 @@ stopButton.addEventListener('click', () => {
             stopButton.style.visibility = 'visible';
             return;
         }
-        renderHostState(response);
+        renderHostUpdate(response);
     });
 });

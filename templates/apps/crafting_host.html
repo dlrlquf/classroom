@@ -21,6 +21,9 @@
         </select>
         <button type="button" id="crafting-team-configure" class="item-btn">팀 설정 적용</button>
         <button type="button" id="crafting-team-randomize" class="item-btn" hidden>다시 무작위 배정</button>
+        <button type="button" id="crafting-prepare" class="item-btn">준비 시작</button>
+        <button type="button" id="crafting-start" class="item-btn" hidden>게임 시작</button>
+        <button type="button" id="crafting-reset" class="item-btn" hidden>게임 초기화</button>
     </div>
     <p id="crafting-team-status" role="status" aria-live="polite">
         팀 구성 방식을 선택해 주세요.
@@ -30,6 +33,10 @@
 <section>
     <h2>팀 대기 현황</h2>
     <div id="crafting-host-teams" class="crafting-host-teams"></div>
+</section>
+<section id="crafting-game-results" hidden>
+    <h2>게임 진행 및 결과</h2>
+    <div id="crafting-team-games" class="crafting-host-teams"></div>
 </section>
 {% endblock %}
 

@@ -10,7 +10,7 @@
     <p>남은 시간: <strong id="round-countdown">--</strong></p>
     <p id="drawer-word" class="drawer-word" hidden></p>
     <div class="game-canvas-wrap">
-        <canvas id="drawing-canvas" width="800" height="500" aria-label="그림판"></canvas>
+        <canvas id="drawing-canvas" width="800" height="500" aria-label="그림판" hidden></canvas>
     </div>
     <div id="drawing-controls" class="drawing-controls" hidden>
         <label>색상 <input id="drawing-color" type="color" value="#202124"></label>
@@ -18,20 +18,11 @@
         <button type="button" id="undo-button" class="item-btn">되돌리기</button>
     </div>
 
-    <div class="chat-panels">
-        <section class="chat-panel">
-            <h2>기본 채팅</h2>
-            <ol id="normal-chat" class="chat-list" aria-live="polite"></ol>
-        </section>
-        <section class="chat-panel">
-            <h2>정답자 채팅</h2>
-            <ol id="solved-chat" class="chat-list" aria-live="polite"></ol>
-        </section>
-    </div>
-    <form id="chat-form" class="chat-form">
-        <label for="chat-input">채팅 / 정답 입력</label>
-        <input id="chat-input" maxlength="200" autocomplete="off" required>
-        <button type="submit" class="item-btn">보내기</button>
+    <form id="answer-form" class="answer-form" hidden>
+        <label for="answer-input">정답 입력</label>
+        <p id="answer-error" class="answer-error" aria-live="polite" hidden></p>
+        <input id="answer-input" maxlength="200" autocomplete="off" required>
+        <button id="answer-button" type="submit" class="item-btn">확인</button>
     </form>
 </section>
 

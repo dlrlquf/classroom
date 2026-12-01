@@ -17,7 +17,6 @@ MAX_POINTS_PER_STROKE = 500
 DRAWING_COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_STORED_STROKES = 200
 MAX_STORED_POINTS = 20000
-MAX_CHAT_LENGTH = 200
 NICKNAME_PATTERN = re.compile(r"[\w가-힣 -]{1,16}", re.UNICODE)
 
 _lock = threading.RLock()
@@ -79,6 +78,11 @@ def _emit_room_update():
     with _lock:
         data = _game_state_locked()
         socketio.emit("game_state", data)
+
+
+def _emit_to_hosts(event, data):
+    for sid in tuple(_host_sids):
+        socketio.emit(event, data, to=sid)
 
 
 def _make_round_locked():
@@ -224,15 +228,11 @@ def _broadcast_round(round_data):
         public_round = {
             key: value for key, value in round_data.items() if key != "word"
         }
+        public_round["answer"] = round_data["word"]
         state = _game_state_locked()
-        socketio.emit("drawing_cleared")
+        _emit_to_hosts("drawing_cleared", {})
         socketio.emit("round_started", public_round)
         socketio.emit("game_state", state)
-        socketio.emit(
-            "drawer_word",
-            {"word": round_data["word"]},
-            to=round_data["drawer_sid"],
-        )
         socketio.start_background_task(
             _round_timer, round_data["id"], round_data["duration"]
         )
@@ -257,7 +257,17 @@ def on_host_join():
     with _lock:
         _host_sids.add(request.sid)
         data = _game_state_locked()
+        strokes = list(_strokes)
+        current_round = _public_round_locked()
+        total_rounds = len(_order)
     socketio.emit("game_state", data, to=request.sid)
+    if current_round is not None:
+        socketio.emit(
+            "round_started",
+            {**current_round, "total": total_rounds},
+            to=request.sid,
+        )
+    socketio.emit("drawing_state", {"strokes": strokes}, to=request.sid)
     return {"ok": True}
 
 
@@ -319,12 +329,16 @@ def resend_game_view(sid):
         if _round is None:
             return
         public_round = _public_round_locked()
-        strokes = list(_strokes)
-        word = _round["word"] if _round["drawer_sid"] == sid else None
-    socketio.emit("round_started", {**public_round, "total": len(_order)}, to=sid)
-    socketio.emit("drawing_state", {"strokes": strokes}, to=sid)
-    if word is not None:
-        socketio.emit("drawer_word", {"word": word}, to=sid)
+        answer = _round["word"]
+        is_host = sid in _host_sids
+        strokes = list(_strokes) if is_host else None
+    socketio.emit(
+        "round_started",
+        {**public_round, "total": len(_order), "answer": answer},
+        to=sid,
+    )
+    if is_host:
+        socketio.emit("drawing_state", {"strokes": strokes}, to=sid)
 
 
 @socketio.on("game_start")
@@ -379,58 +393,36 @@ def on_game_start():
     return {"ok": True}
 
 
-@socketio.on("game_chat_message")
-def on_game_chat_message(data=None):
-    if not isinstance(data, dict) or not isinstance(data.get("message"), str):
-        return _emit_error("채팅 내용을 입력해 주세요.")
-    message = data["message"].strip()
-    if not message or len(message) > MAX_CHAT_LENGTH:
-        return _emit_error("채팅은 1~200자로 입력해 주세요.")
-
+@socketio.on("answer_submit")
+def on_answer_submit(data=None):
+    if not isinstance(data, dict) or not isinstance(data.get("answer"), str):
+        return _emit_error("정답 정보가 올바르지 않습니다.")
+    answer = data["answer"].strip()
+    if not answer:
+        return _emit_error("정답을 입력해 주세요.")
     with _lock:
-        player = _players.get(request.sid)
-        if player is None:
+        if request.sid not in _players:
             return _emit_error("먼저 닉네임을 정하고 게임에 입장해 주세요.")
-        channel = (
-            "solved"
-            if _round is not None and request.sid in _round["solved"]
-            else "normal"
-        )
         if (
-            _round is not None
-            and request.sid != _round["drawer_sid"]
-            and request.sid not in _round["solved"]
+            _phase != "playing"
+            or _round is None
+            or request.sid == _round["drawer_sid"]
+            or request.sid in _round["solved"]
         ):
-            normalized = re.sub(r"\s+", "", message).casefold()
-            answer = re.sub(r"\s+", "", _round["word"]).casefold()
-            if answer in normalized:
-                _round["solved"].add(request.sid)
-                _scores[request.sid] = _scores.get(request.sid, 0) + 1
-                elapsed = max(
-                    0, time.monotonic() - _round["started_monotonic"]
-                )
-                _answer_times.setdefault(request.sid, []).append(elapsed)
-                channel = "solved"
-                is_correct = True
-            else:
-                is_correct = False
-        else:
-            is_correct = False
-        payload = {
-            "nickname": player["nickname"],
-            "message": message,
-            "channel": channel,
-            "correct": is_correct,
-        }
-        finish_early = is_correct and _should_finish_round_locked()
+            return {"ok": False, "message": "현재 정답을 제출할 수 없습니다."}
+        if answer.casefold() != _round["word"].strip().casefold():
+            return {"ok": True, "correct": False}
+
+        _round["solved"].add(request.sid)
+        _scores[request.sid] = _scores.get(request.sid, 0) + 1
+        elapsed = max(0, time.monotonic() - _round["started_monotonic"])
+        _answer_times.setdefault(request.sid, []).append(elapsed)
+        finish_early = _should_finish_round_locked()
         state = _game_state_locked()
-        if not is_correct:
-            socketio.emit("game_chat", payload)
-        if is_correct:
-            socketio.emit("game_state", state)
+        socketio.emit("game_state", state)
     if finish_early:
         _finish_round()
-    return {"ok": True, "correct": is_correct}
+    return {"ok": True, "correct": True}
 
 
 def _is_coordinate(value, limit):
@@ -517,10 +509,9 @@ def on_drawing_strokes(data=None):
             total_points -= len(_strokes.pop(0)["points"])
         if total_points > MAX_STORED_POINTS:
             del _strokes[-1]["points"][MAX_STORED_POINTS:]
-        socketio.emit(
+        _emit_to_hosts(
             "drawing_strokes",
             {"id": request.sid, "strokes": strokes},
-            skip_sid=request.sid,
         )
     return {"ok": True}
 
@@ -528,15 +519,20 @@ def on_drawing_strokes(data=None):
 @socketio.on("drawing_sync")
 def on_drawing_sync():
     with _lock:
-        return {"strokes": list(_strokes)}
+        if request.sid not in _host_sids:
+            return {"ok": False, "message": "호스트만 그림 상태를 확인할 수 있습니다."}
+        return {"ok": True, "strokes": list(_strokes)}
 
 
 @socketio.on("game_sync")
 def on_game_sync():
     with _lock:
         state = _game_state_locked()
-    socketio.emit("game_state", state, to=request.sid)
+        state["self_solved"] = bool(
+            _round is not None and request.sid in _round["solved"]
+        )
     resend_game_view(request.sid)
+    socketio.emit("game_state", state, to=request.sid)
 
 
 @socketio.on("drawing_undo")
@@ -550,7 +546,7 @@ def on_drawing_undo():
             return {"ok": False}
         _strokes.pop()
         remaining = list(_strokes)
-        socketio.emit("drawing_state", {"strokes": remaining})
+        _emit_to_hosts("drawing_state", {"strokes": remaining})
     return {"ok": True}
 
 DISCONNECT_GRACE_SECONDS = 30

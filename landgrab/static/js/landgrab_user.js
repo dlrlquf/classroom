@@ -12,6 +12,7 @@ registerUserApp('landgrab', (root) => {
     const myCityButton = root.querySelector('#landgrab-my-city');
     const mapRenderer = createLandgrabMapRenderer(mapContainer, 34, 6, 11, selectTile);
     let selectedTile = null;
+    let pendingUserUpdates = [];
     let includeBuilding = true;
     let tileRequest = 0;
     let disposed = false;
@@ -263,7 +264,7 @@ registerUserApp('landgrab', (root) => {
                         '연결 항구를 건설하지 못했습니다.';
                     return;
                 }
-                renderUserState(result);
+                renderUserUpdate(result);
                 selectTile(target.q, target.r);
                 status.textContent = '연결 항구를 건설했습니다.';
             });
@@ -358,7 +359,7 @@ registerUserApp('landgrab', (root) => {
                             refreshTileActions();
                             return;
                         }
-                        renderUserState(result);
+                        renderUserUpdate(result);
                         status.textContent = '땅을 구매했습니다.';
                     });
                 });
@@ -433,7 +434,7 @@ registerUserApp('landgrab', (root) => {
                                 refreshTileActions();
                                 return;
                             }
-                            renderUserState(result);
+                            renderUserUpdate(result);
                             status.textContent = building.name + '을 건설했습니다.';
                         });
                     });
@@ -477,24 +478,30 @@ registerUserApp('landgrab', (root) => {
         });
     }
 
-    function renderUserState(state) {
+    function renderUserState(state, fullSnapshot = true, tilesChanged = fullSnapshot) {
         gameState = state;
         resourceNames = state.resource_names;
         resourceIcons = state.resource_icons;
         running = state.phase === 'running' && !state.eliminated;
-        ownedPositions = new Set((state.owned || []).map((tile) => tile.q + ',' + tile.r));
-        tilesByPosition = new Map((state.tiles || []).map((tile) => [tile.q + ',' + tile.r, tile]));
-        cities = (state.tiles || []).filter((tile) =>
-            tile.building && tile.building.type === 'city' &&
-            ownedPositions.has(tile.q + ',' + tile.r)
-        );
+        if (fullSnapshot) {
+            ownedPositions = new Set((state.owned || []).map((tile) => tile.q + ',' + tile.r));
+        }
+        if (fullSnapshot || tilesChanged) {
+            tilesByPosition = new Map((state.tiles || []).map((tile) =>
+                [tile.q + ',' + tile.r, tile]
+            ));
+            cities = (state.tiles || []).filter((tile) =>
+                tile.building && tile.building.type === 'city' &&
+                ownedPositions.has(tile.q + ',' + tile.r)
+            );
+        }
         myCityButton.disabled = !running || !cities.length;
         resourceDeadline = state.phase === 'running' &&
             Number.isFinite(state.resource_seconds_remaining)
             ? Date.now() + state.resource_seconds_remaining * 1000
             : null;
         updateResourceTimer();
-        mapRenderer.render(state.tiles || [], state.map_width, state.map_wrap);
+        if (tilesChanged) mapRenderer.render(state.tiles || [], state.map_width, state.map_wrap);
         let portInvalidated = false;
         if (portMode) {
             const sourceKey = portMode.source.q + ',' + portMode.source.r;
@@ -520,7 +527,7 @@ registerUserApp('landgrab', (root) => {
             hideTilePanel();
             status.textContent = '도시를 모두 잃어 탈락했습니다.';
         } else if (state.phase === 'running') {
-            refreshTileActions();
+            if (fullSnapshot || tilesChanged) refreshTileActions();
             status.textContent = portInvalidated ? '출발 항구를 더 이상 사용할 수 없습니다.' : '';
         } else if (state.phase === 'ended') {
             hideTilePanel();
@@ -531,19 +538,46 @@ registerUserApp('landgrab', (root) => {
         }
     }
 
-    scope.on('landgrab_user_state', renderUserState);
-    scope.on('connect', () => {
+    function renderUserUpdate(update) {
+        if (!gameState) return;
+        const tileUpdates = update.tiles || [];
+        tileUpdates.forEach((tile) => {
+            const key = tile.q + ',' + tile.r;
+            tilesByPosition.set(key, tile);
+            if (tile.is_owned) ownedPositions.add(key);
+            else if (tile.is_owned === false) ownedPositions.delete(key);
+        });
+        const nextState = { ...gameState, ...update };
+        if (tileUpdates.length) {
+            nextState.tiles = Array.from(tilesByPosition.values());
+            nextState.owned = Array.from(ownedPositions, (key) => {
+                const [q, r] = key.split(',').map(Number);
+                return { q, r };
+            });
+        }
+        renderUserState(nextState, false, Boolean(tileUpdates.length));
+    }
+
+    function renderUserSnapshot(state) {
+        renderUserState(state);
+        pendingUserUpdates.forEach(renderUserUpdate);
+        pendingUserUpdates = [];
+    }
+
+    scope.on('landgrab_user_update', (update) => {
+        if (gameState) renderUserUpdate(update);
+        else pendingUserUpdates.push(update);
+    });
+    scope.on('landgrab_user_state', renderUserSnapshot);
+    function syncUserState() {
         socket.emit('landgrab_sync', (response) => {
-            if (response && response.ok) renderUserState(response);
+            if (response && response.ok) renderUserSnapshot(response);
             else status.textContent = (response && response.message) ||
                 '게임 상태를 불러오지 못했습니다.';
         });
-    });
-    socket.emit('landgrab_sync', (response) => {
-        if (response && response.ok) renderUserState(response);
-        else status.textContent = (response && response.message) ||
-            '게임 상태를 불러오지 못했습니다.';
-    });
+    }
+    scope.on('connect', syncUserState);
+    if (socket.connected) syncUserState();
 
     return () => {
         disposed = true;

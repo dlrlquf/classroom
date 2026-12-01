@@ -418,7 +418,7 @@ def _build_locked(client_id, tile, building, owned_buildings):
     return None
 
 
-def _buy_locked(client_id, tile, include_building, quote):
+def _buy_locked(client_id, tile, include_building, quote, changed_positions=None):
     if _phase != "running":
         return "현재 진행 중인 게임이 없습니다."
     player = _players.get(client_id)
@@ -442,6 +442,8 @@ def _buy_locked(client_id, tile, include_building, quote):
     previous_owner = tile["owner"]
     captured_city = previous_owner is not None and tile["building"] == "city"
     tile["owner"] = client_id
+    if changed_positions is not None:
+        changed_positions.add((tile["q"], tile["r"]))
     if previous_owner is not None and not include_building:
         if tile["building"] == "port":
             _discard_port_links({(tile["q"], tile["r"])})
@@ -454,6 +456,8 @@ def _buy_locked(client_id, tile, include_building, quote):
         removed_ports = set()
         for other in _tiles.values():
             if other["owner"] == previous_owner:
+                if changed_positions is not None:
+                    changed_positions.add((other["q"], other["r"]))
                 if other["building"] == "port":
                     removed_ports.add((other["q"], other["r"]))
                 other["owner"] = None
@@ -593,6 +597,88 @@ def _user_state_locked(client_id, active_tiles=None, public_tiles=None):
     }
 
 
+def _user_update_locked(client_id, active_tiles=None):
+    if active_tiles is None:
+        active_tiles = _active_tiles_locked()
+    player = _players.get(client_id)
+    if player is None:
+        return {
+            "phase": _phase,
+            "eliminated": False,
+            "resources": {},
+            "production": {},
+            "game_id": _game_id,
+            "resource_seconds_remaining": _resource_seconds_remaining_locked(),
+            "port_links": [],
+        }
+
+    production = dict.fromkeys(RESOURCE_NAMES, 0)
+    if _phase == "running" and not player.get("eliminated", False):
+        for tile in _tiles.values():
+            if tile["owner"] != client_id or (tile["q"], tile["r"]) not in active_tiles:
+                continue
+            for resource, amount in _tile_production(tile).items():
+                production[resource] += amount
+    return {
+        "phase": _phase,
+        "eliminated": player.get("eliminated", False),
+        "resources": dict(player["resources"]),
+        "production": production,
+        "game_id": _game_id,
+        "resource_seconds_remaining": _resource_seconds_remaining_locked(),
+        "port_links": [
+            {
+                "source": {"q": first[0], "r": first[1]},
+                "target": {"q": second[0], "r": second[1]},
+                "active": (
+                    first in active_tiles and second in active_tiles
+                    and _tiles[first]["owner"] == client_id and _tiles[second]["owner"] == client_id
+                    and _tiles[first]["building"] == "port" and _tiles[second]["building"] == "port"
+                ),
+            }
+            for owner, first, second in _port_links if owner == client_id
+        ],
+    }
+
+
+def _user_decision_update_locked(client_id, changed_positions, previous_active):
+    active_tiles = _active_tiles_locked()
+    changed = set(changed_positions)
+    changed.update(previous_active.symmetric_difference(active_tiles))
+    changed.intersection_update(_tiles)
+    owned_buildings = _owned_buildings_locked(client_id)
+    return {
+        **_user_update_locked(client_id, active_tiles),
+        "tiles": [
+            {
+                **_tile_payload(
+                    _tiles[position], client_id, owned_buildings,
+                    active_tiles=active_tiles,
+                ),
+                "is_owned": _tiles[position]["owner"] == client_id,
+            }
+            for position in changed
+        ],
+    }
+
+
+def _host_players_locked():
+    return [
+        {
+            "client_id": client_id,
+            "name": player["name"],
+            "color": player.get("color"),
+            "is_ai": player.get("is_ai", False),
+            "eliminated": player.get("eliminated", False),
+            "resources": dict(player["resources"]),
+            "territory_count": sum(
+                tile["owner"] == client_id for tile in _tiles.values()
+            ),
+        }
+        for client_id, player in _players.items()
+    ]
+
+
 def _host_state_locked(active_tiles=None, public_tiles=None):
     if active_tiles is None:
         active_tiles = _active_tiles_locked()
@@ -616,24 +702,64 @@ def _host_state_locked(active_tiles=None, public_tiles=None):
             for terrain in TERRAINS.values()
         ],
         "tiles": public_tiles,
-        "players": [
-            {
-                "client_id": client_id,
-                "name": player["name"],
-                "color": player.get("color"),
-                "is_ai": player.get("is_ai", False),
-                "eliminated": player.get("eliminated", False),
-                "resources": dict(player["resources"]),
-                "territory_count": sum(
-                    tile["owner"] == client_id for tile in _tiles.values()
-                ),
-            }
-            for client_id, player in _players.items()
-        ],
+        "players": _host_players_locked(),
     }
 
 
-def _broadcast_locked_state():
+def _broadcast_locked_state(
+    changed_positions=None, previous_active=None, actor_id=None, resource_only=False,
+):
+    if resource_only:
+        with _lock:
+            active_tiles = _active_tiles_locked()
+            host_update = {"phase": _phase, "players": _host_players_locked()}
+            user_updates = [
+                (client_id, _user_update_locked(client_id, active_tiles))
+                for client_id, player in _players.items()
+                if not player.get("is_ai", False)
+            ]
+        socketio.emit("landgrab_host_update", host_update, to=HOST_ROOM)
+        for client_id, update in user_updates:
+            socketio.emit(
+                "landgrab_user_update",
+                update,
+                to=USER_ROOM_PREFIX + client_id,
+            )
+        return
+
+    if changed_positions is not None:
+        with _lock:
+            active_tiles = _active_tiles_locked()
+            changed = set(changed_positions)
+            if previous_active is not None:
+                changed.update(previous_active.symmetric_difference(active_tiles))
+            changed.intersection_update(_tiles)
+            host_tiles = [
+                _tile_payload(_tiles[position], active_tiles=active_tiles)
+                for position in changed
+            ]
+            host_update = {
+                "tiles": host_tiles,
+                "players": _host_players_locked(),
+            }
+            user_updates = {}
+            for client_id, player in _players.items():
+                if player.get("is_ai", False):
+                    continue
+                user_updates[client_id] = _user_decision_update_locked(
+                    client_id, changed, active_tiles,
+                )
+        socketio.emit("landgrab_host_update", host_update, to=HOST_ROOM)
+        for client_id, update in user_updates.items():
+            if client_id == actor_id:
+                continue
+            socketio.emit(
+                "landgrab_user_update",
+                update,
+                to=USER_ROOM_PREFIX + client_id,
+            )
+        return user_updates
+
     with _lock:
         active_tiles = _active_tiles_locked()
         public_tiles = _public_tiles_locked(active_tiles)
@@ -676,10 +802,10 @@ def _resource_loop(game_id, deadline):
                     continue
                 for resource, amount in _tile_production(tile).items():
                     player["resources"][resource] += amount * cycles
-        _broadcast_locked_state()
+        _broadcast_locked_state(resource_only=True)
 
 
-def _ai_take_turn_locked(client_id):
+def _ai_take_turn_locked(client_id, changed_positions=None):
     player = _players.get(client_id)
     if _phase != "running" or player is None or player.get("eliminated", False):
         return False
@@ -733,8 +859,10 @@ def _ai_take_turn_locked(client_id):
     tile = _tiles[position]
     if kind == "build":
         error = _build_locked(client_id, tile, BUILDINGS[building_type], owned_buildings)
+        if error is None and changed_positions is not None:
+            changed_positions.add(position)
     else:
-        error = _buy_locked(client_id, tile, include_building, {})
+        error = _buy_locked(client_id, tile, include_building, {}, changed_positions)
     if error is not None:
         logger.error("AI 행동을 수행하지 못했습니다 (%s): %s", client_id, error)
         return False
@@ -755,11 +883,16 @@ def _ai_loop(game_id):
                 return
             random.shuffle(ai_players)
             changed = False
+            changed_positions = set()
+            previous_active = _active_tiles_locked()
             for client_id in ai_players:
-                if _ai_take_turn_locked(client_id):
+                if _ai_take_turn_locked(client_id, changed_positions):
                     changed = True
         if changed:
-            _broadcast_locked_state()
+            _broadcast_locked_state(
+                changed_positions=changed_positions,
+                previous_active=previous_active,
+            )
 
 
 @socketio.on("landgrab_sync")
@@ -774,13 +907,21 @@ def on_landgrab_sync():
         return {"ok": False, "message": "먼저 접속해 주세요."}
     join_room(USER_ROOM_PREFIX + client_id)
     with _lock:
+        was_assigned = client_id in _players
+        previous_active = _active_tiles_locked() if _phase == "running" and not was_assigned else None
         if _phase == "running" and not _assign_player_locked(client_id, user["name"]):
             return {
                 "ok": False,
                 "message": "시작 가능한 땅이 부족합니다. 호스트에게 새 지도를 요청해 주세요.",
             }
+        start = _players[client_id].get("start") if not was_assigned else None
         state = _user_state_locked(client_id)
-    _broadcast_locked_state()
+    if start is not None:
+        _broadcast_locked_state(
+            changed_positions={start},
+            previous_active=previous_active,
+            actor_id=client_id,
+        )
     return {"ok": True, **state}
 
 
@@ -941,8 +1082,8 @@ def on_landgrab_stop():
         _phase = "ended"
         _next_resource_at = None
         _game_id += 1
-        state = _host_state_locked()
-    _broadcast_locked_state()
+        state = {"phase": _phase, "players": _host_players_locked()}
+    _broadcast_locked_state(resource_only=True)
     return {"ok": True, **state}
 
 
@@ -1081,13 +1222,20 @@ def on_landgrab_build_linked_port(data=None):
             return {"ok": False, "message": "바닷길 또는 비용이 변경되었습니다. 다시 선택해 주세요."}
         if any(player["resources"][resource] < amount for resource, amount in cost.items()):
             return {"ok": False, "message": "자원이 부족합니다."}
+        previous_active = _active_tiles_locked()
         for resource, amount in cost.items():
             player["resources"][resource] -= amount
         target_tile["owner"] = client_id
         target_tile["building"] = "port"
         _port_links.add((client_id, source_position, target_position))
-        state = _user_state_locked(client_id)
-    _broadcast_locked_state()
+        state = _user_decision_update_locked(
+            client_id, {target_position}, previous_active,
+        )
+    _broadcast_locked_state(
+        changed_positions={target_position},
+        previous_active=previous_active,
+        actor_id=client_id,
+    )
     return {"ok": True, **state}
 
 
@@ -1108,12 +1256,17 @@ def on_landgrab_build(data=None):
         tile = _tiles.get((q, r))
         building = BUILDINGS[building_type]
         owned_buildings = _owned_buildings_locked(client_id)
+        previous_active = _active_tiles_locked()
         error = _build_locked(client_id, tile, building, owned_buildings)
         if error is not None:
             return {"ok": False, "message": error}
-        state = _user_state_locked(client_id)
+        state = _user_decision_update_locked(client_id, {(q, r)}, previous_active)
+    _broadcast_locked_state(
+        changed_positions={(q, r)},
+        previous_active=previous_active,
+        actor_id=client_id,
+    )
 
-    _broadcast_locked_state()
     return {"ok": True, **state}
 
 
@@ -1133,10 +1286,17 @@ def on_landgrab_buy(data=None):
 
     with _lock:
         tile = _tiles.get((q, r))
-        error = _buy_locked(client_id, tile, include_building, data)
+        previous_active = _active_tiles_locked()
+        changed_positions = set()
+        error = _buy_locked(client_id, tile, include_building, data, changed_positions)
         if error is not None:
             return {"ok": False, "message": error}
-        state = _user_state_locked(client_id)
-
-    _broadcast_locked_state()
+        state = _user_decision_update_locked(
+            client_id, changed_positions, previous_active,
+        )
+    _broadcast_locked_state(
+        changed_positions=changed_positions,
+        previous_active=previous_active,
+        actor_id=client_id,
+    )
     return {"ok": True, **state}

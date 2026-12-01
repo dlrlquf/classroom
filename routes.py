@@ -13,25 +13,32 @@ from flask import (
     redirect,
     render_template,
     request,
+    session,
     send_from_directory,
     url_for,
 )
 from qrcode.image.svg import SvgPathImage
 
 from database import get_db
+import lobby
 from lobby import (
     APPS,
     ROOMS,
     get_code,
     is_class_started,
     set_active_app,
-    stop_class,
 )
 
 bp = Blueprint("main", __name__)
 
 
 def _is_admin_ip_allowed():
+    if lobby.is_admin_sid(getattr(request, "sid", None)):
+        return True
+    if lobby.is_admin_session(
+        session.get("admin_client_id"), session.get("admin_token")
+    ):
+        return True
     if not request.remote_addr:
         return False
     try:
@@ -48,6 +55,7 @@ def redirect_remote_clients():
         "main.user",
         "main.user_app",
         "main.class_status",
+        "main.admin_session",
         "static",
     ):
         return None
@@ -67,6 +75,27 @@ def require_started_class():
                 notice="수업 시작 버튼을 먼저 눌러 주세요.",
             )
         )
+    return None
+
+
+@bp.before_request
+def synchronize_host_view():
+    if not _is_admin_ip_allowed() or request.endpoint not in (
+        "main.home",
+        "main.admin_home",
+        "main.room",
+        "main.app_page",
+        "main.admin_redirect",
+    ):
+        return None
+    current_path = lobby.get_host_view_path()
+    if current_path is None:
+        return None
+    requested_path = request.path
+    if request.query_string:
+        requested_path += "?" + request.query_string.decode("latin-1")
+    if requested_path != current_path:
+        return redirect(current_path)
     return None
 
 
@@ -107,8 +136,19 @@ def inject_host_context():
 
 @bp.route("/")
 def home():
-    stop_class()
-    set_active_app(None)
+    from lobby import get_class_list, get_selected_class
+
+    return render_template(
+        "home.html",
+        classes=get_class_list(),
+        selected_class=get_selected_class(),
+    )
+
+
+@bp.route("/admin-home")
+def admin_home():
+    if not is_class_started():
+        return redirect(url_for("main.home"))
     from lobby import get_class_list, get_selected_class
 
     return render_template(
@@ -227,6 +267,18 @@ def class_status():
     return {"started": is_class_started()}
 
 
+@bp.route("/admin-session", methods=["POST"])
+def admin_session():
+    data = request.get_json(silent=True)
+    token = data.get("token") if isinstance(data, dict) else None
+    client_id = lobby.admin_client_for_token(token)
+    if client_id is None:
+        abort(403)
+    session["admin_client_id"] = client_id
+    session["admin_token"] = token
+    return {"ok": True}
+
+
 @bp.route("/user/app/<app_id>")
 def user_app(app_id):
     app_info = APPS.get(app_id)
@@ -236,7 +288,12 @@ def user_app(app_id):
         or app_info.get("host_only", False)
     ):
         abort(404)
-    return render_template(f"apps/{app_id}_user.html")
+    template_context = {}
+    if app_id == "resource_finder":
+        from resource_finder import CHOICES
+
+        template_context["resource_choices"] = CHOICES
+    return render_template(f"apps/{app_id}_user.html", **template_context)
 
 
 @bp.route("/admin")
@@ -254,10 +311,17 @@ def app_page(app_id):
     if handler is not None:
         return handler(app_info)
     set_active_app(None if app_info.get("host_only", False) else app_id)
+    template_context = {
+        "room_id": app_info["room_id"],
+        "app": app_info,
+    }
+    if app_id == "resource_finder":
+        from resource_finder import CHOICES
+
+        template_context["resource_choices"] = CHOICES
     return render_template(
         f"apps/{app_id}_host.html",
-        room_id=app_info["room_id"],
-        app=app_info,
+        **template_context,
     )
 
 

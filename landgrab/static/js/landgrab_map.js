@@ -24,6 +24,7 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
     let size = baseSize;
     let hexWidth = Math.sqrt(3) * size;
     let scale = 1;
+    let zoom = 1;
     let tiles = [];
     let tilesByPosition = new Map();
     let centers = [];
@@ -43,6 +44,8 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
     let ownerPatterns = new Map();
     let drag = null;
     let suppressClick = false;
+    const pointers = new Map();
+    let pinch = null;
 
     function normalizeScroll() {
         if (!wrap || !mapWidth) return;
@@ -229,7 +232,30 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
     }
 
     function onPointerDown(event) {
-        if (!event.isPrimary || event.button !== 0 || drag) return;
+        if (event.button !== 0) return;
+        pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointers.size >= 2) {
+            if (drag && container.hasPointerCapture(drag.id)) {
+                container.releasePointerCapture(drag.id);
+            }
+            drag = null;
+            container.classList.remove('is-dragging');
+            suppressClick = true;
+            const pair = Array.from(pointers.values()).slice(0, 2);
+            pinch = {
+                distance: Math.max(1, Math.hypot(
+                    pair[1].x - pair[0].x, pair[1].y - pair[0].y
+                )),
+                zoom,
+                center: {
+                    x: (pair[0].x + pair[1].x) / 2,
+                    y: (pair[0].y + pair[1].y) / 2
+                }
+            };
+            event.preventDefault();
+            return;
+        }
+        if (drag) return;
         suppressClick = false;
         drag = {
             id: event.pointerId,
@@ -242,6 +268,31 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
     }
 
     function onPointerMove(event) {
+        const pointer = pointers.get(event.pointerId);
+        if (pointer) {
+            pointer.x = event.clientX;
+            pointer.y = event.clientY;
+        }
+        if (pinch && pointers.size >= 2) {
+            const pair = Array.from(pointers.values()).slice(0, 2);
+            const distance = Math.max(1, Math.hypot(
+                pair[1].x - pair[0].x, pair[1].y - pair[0].y
+            ));
+            const center = {
+                x: (pair[0].x + pair[1].x) / 2,
+                y: (pair[0].y + pair[1].y) / 2
+            };
+            const nextZoom = Math.max(1, Math.min(4, pinch.zoom * distance / pinch.distance));
+            if (nextZoom !== zoom) {
+                zoomAt(nextZoom, pinch.center.x, pinch.center.y, center.x, center.y);
+            } else {
+                panBy(center.x - pinch.center.x, center.y - pinch.center.y);
+            }
+            pinch.center = center;
+            suppressClick = true;
+            event.preventDefault();
+            return;
+        }
         if (!drag || event.pointerId !== drag.id) return;
         if (!drag.moved) {
             if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
@@ -264,13 +315,67 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
     }
 
     function onPointerEnd(event) {
-        if (!drag || event.pointerId !== drag.id) return;
-        suppressClick = event.type === 'pointerup' && drag.moved;
-        drag = null;
-        container.classList.remove('is-dragging');
+        const wasPinching = Boolean(pinch);
+        pointers.delete(event.pointerId);
+        if (drag && event.pointerId === drag.id) {
+            suppressClick = suppressClick || (event.type === 'pointerup' && drag.moved);
+            drag = null;
+            container.classList.remove('is-dragging');
+        }
+        if (pinch && pointers.size < 2) {
+            pinch = null;
+            suppressClick = true;
+        }
         if (container.hasPointerCapture(event.pointerId)) {
             container.releasePointerCapture(event.pointerId);
         }
+        if (wasPinching && pointers.size === 1) {
+            const [pointerId, point] = Array.from(pointers.entries())[0];
+            drag = {
+                id: pointerId,
+                startX: point.x,
+                startY: point.y,
+                lastX: point.x,
+                lastY: point.y,
+                moved: false
+            };
+        }
+    }
+
+    function panBy(deltaX, deltaY) {
+        if (wrap && mapWidth) {
+            const period = mapWidth * hexWidth;
+            const anchor = sideCopies * period;
+            const relative = container.scrollLeft - deltaX - anchor;
+            container.scrollLeft = anchor + ((relative % period) + period) % period;
+        } else {
+            container.scrollLeft -= deltaX;
+        }
+        container.scrollTop -= deltaY;
+        drawVisible();
+    }
+
+    function zoomAt(nextZoom, fromX, fromY, toX = fromX, toY = fromY) {
+        const clampedZoom = Math.max(1, Math.min(4, nextZoom));
+        if (clampedZoom === zoom || !mapGroup) return;
+        const svg = mapGroup.ownerSVGElement;
+        const svgRect = svg.getBoundingClientRect();
+        if (!svgRect.width || !svgRect.height) return;
+        const viewBox = svg.viewBox.baseVal;
+        const anchor = {
+            mapX: viewBox.x + (fromX - svgRect.left) * viewBox.width / svgRect.width,
+            mapY: viewBox.y + (fromY - svgRect.top) * viewBox.height / svgRect.height,
+            screenX: toX,
+            screenY: toY
+        };
+        zoom = clampedZoom;
+        render(tiles, mapWidth, wrap, anchor);
+    }
+
+    function onWheel(event) {
+        if (!event.ctrlKey) return;
+        event.preventDefault();
+        zoomAt(zoom * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY);
     }
 
     function preventNativeDrag(event) {
@@ -347,7 +452,7 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
         return true;
     }
 
-    function render(nextTiles, nextWidth, nextWrap) {
+    function render(nextTiles, nextWidth, nextWrap, zoomAnchor = null) {
         const hadTiles = tiles.length > 0;
         const previousWidth = mapWidth;
         const previousWrap = wrap;
@@ -378,7 +483,9 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
             minRow = Math.min(minRow, tile.r);
             maxRow = Math.max(maxRow, tile.r);
         });
-        size = Math.max(12, baseSize * Math.sqrt(30 / Math.max(30, mapWidth, maxRow - minRow + 1)));
+        size = Math.max(
+            12, baseSize * Math.sqrt(30 / Math.max(30, mapWidth, maxRow - minRow + 1))
+        ) * zoom;
         scale = size / baseSize;
         hexWidth = Math.sqrt(3) * size;
         let minCenterX = Infinity;
@@ -457,12 +564,26 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
         }
         container.scrollTop = hadTiles
             ? (scrollTop + previousMinY) * sizeRatio - minY : paddingY - padding;
+        if (zoomAnchor) {
+            const nextSvgRect = svg.getBoundingClientRect();
+            const nextViewBox = svg.viewBox.baseVal;
+            const nextScreenX = nextSvgRect.left +
+                (zoomAnchor.mapX * sizeRatio - nextViewBox.x) *
+                nextSvgRect.width / nextViewBox.width;
+            const nextScreenY = nextSvgRect.top +
+                (zoomAnchor.mapY * sizeRatio - nextViewBox.y) *
+                nextSvgRect.height / nextViewBox.height;
+            container.scrollLeft += nextScreenX - zoomAnchor.screenX;
+            container.scrollTop += nextScreenY - zoomAnchor.screenY;
+            normalizeScroll();
+        }
         drawVisible();
     }
 
     container.addEventListener('scroll', onScroll);
     container.addEventListener('pointerdown', onPointerDown);
     container.addEventListener('dragstart', preventNativeDrag);
+    container.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerEnd);
     window.addEventListener('pointercancel', onPointerEnd);
@@ -510,6 +631,7 @@ function createLandgrabMapRenderer(container, baseSize, ownerLength, ownerOffset
             container.removeEventListener('scroll', onScroll);
             container.removeEventListener('pointerdown', onPointerDown);
             container.removeEventListener('dragstart', preventNativeDrag);
+            container.removeEventListener('wheel', onWheel);
             container.removeEventListener('click', selectTile);
             container.removeEventListener('keydown', selectTile);
             window.removeEventListener('pointermove', onPointerMove);

@@ -4,6 +4,7 @@ const classForm = document.querySelector('#seating-class-form');
 const classNameInput = document.querySelector('#seating-class-name');
 const rosterForm = document.querySelector('#seating-roster-form');
 const rosterInput = document.querySelector('#seating-roster-input');
+const loadParticipantsButton = document.querySelector('#seating-load-participants');
 const seatingGrid = document.querySelector('#seating-grid');
 const seatingStatus = document.querySelector('#seating-status');
 const addRowButton = document.querySelector('#seating-add-row');
@@ -12,6 +13,8 @@ const shuffleButton = document.querySelector('#seating-shuffle');
 let selectedClass = null;
 let draggedSeatId = null;
 let rosterDirty = false;
+let onlineParticipants = [];
+let seatingSyncRequestId = 0;
 
 function renderSeating(state, preserveRoster = false) {
     classSelect.replaceChildren();
@@ -147,8 +150,10 @@ function handleSeatingResponse(response) {
 }
 
 function syncSeating(classId = null) {
+    const requestId = ++seatingSyncRequestId;
     const data = classId === null ? {} : { class_id: classId };
     socket.emit('seating_sync', data, (response) => {
+        if (requestId !== seatingSyncRequestId) return;
         if (!response || !response.ok) {
             seatingStatus.textContent = (response && response.message) ||
                 '자리 배치 정보를 불러오지 못했습니다.';
@@ -218,9 +223,10 @@ rosterInput.addEventListener('input', () => {
     rosterDirty = true;
 });
 
-socket.on('participants', (data) => {
+function updateOnlineParticipants(participants) {
+    onlineParticipants = Array.isArray(participants) ? participants : [];
     if (!selectedClass) return;
-    selectedClass.online_names = (data.participants || []).map((participant) => participant.name);
+    selectedClass.online_names = onlineParticipants.map((participant) => participant.name);
     renderSeating({
         classes: Array.from(classSelect.options, (option) => ({
             id: Number(option.value),
@@ -228,6 +234,30 @@ socket.on('participants', (data) => {
         })),
         class: selectedClass
     }, true);
+}
+
+loadParticipantsButton.addEventListener('click', () => {
+    loadParticipantsButton.disabled = true;
+    socket.emit('participants_sync', (response) => {
+        loadParticipantsButton.disabled = false;
+        if (!response || !response.ok) {
+            seatingStatus.textContent = (response && response.message) ||
+                '참가자 목록을 불러오지 못했습니다.';
+            return;
+        }
+        updateOnlineParticipants(response.participants);
+        rosterInput.value = onlineParticipants
+            .map((participant) => participant.name)
+            .join('\n');
+        rosterDirty = true;
+        seatingStatus.textContent = onlineParticipants.length
+            ? `현재 참가자 ${onlineParticipants.length}명을 명단에 불러왔습니다. 명단 저장을 눌러 반영하세요.`
+            : '현재 참가 중인 학생이 없습니다.';
+    });
+});
+
+socket.on('participants', (data) => {
+    updateOnlineParticipants(data.participants);
 });
 
 socket.on('connect', () => {

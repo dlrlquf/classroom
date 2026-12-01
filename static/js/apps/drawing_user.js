@@ -12,21 +12,47 @@ registerUserApp('drawing', (root) => {
     const canvas = $('#drawing-canvas');
     const ctx = canvas.getContext('2d');
     const drawingControls = $('#drawing-controls');
-    const normalChat = $('#normal-chat');
-    const solvedChat = $('#solved-chat');
-    const chatForm = $('#chat-form');
-    const chatInput = $('#chat-input');
+    const answerForm = $('#answer-form');
+    const answerError = $('#answer-error');
+    const answerInput = $('#answer-input');
+    const answerButton = $('#answer-button');
     const finalStatistics = $('#final-statistics');
     const playerStatistics = $('#player-statistics');
     const roundStatistics = $('#round-statistics');
 
     let canDraw = false;
+    let currentAnswer = null;
+    let currentRoundNumber = null;
+    let alreadySolved = false;
+    let answerPending = false;
     let drawing = false;
     let lastPoint = null;
+    let localStrokes = [];
     let countdownTimer = null;
 
     function showError(message) {
         gameStatus.textContent = message;
+    }
+
+    function showWrongAnswer() {
+        answerError.textContent = '틀렸습니다!';
+        answerError.hidden = false;
+    }
+
+    function clearAnswerError() {
+        answerError.textContent = '';
+        answerError.hidden = true;
+    }
+
+    function updateAnswerControls() {
+        answerForm.hidden = !currentAnswer || canDraw || alreadySolved;
+        const disabled = canDraw || alreadySolved || answerPending;
+        answerInput.disabled = disabled;
+        answerButton.disabled = disabled;
+    }
+
+    function normalizeAnswer(answer) {
+        return answer.trim().toLowerCase();
     }
 
     function drawStroke(target, stroke, previousPoint) {
@@ -70,19 +96,19 @@ registerUserApp('drawing', (root) => {
             begin,
             points: [point]
         };
+        if (begin || !localStrokes.length) {
+            localStrokes.push({
+                color: stroke.color,
+                width: stroke.width,
+                begin: true,
+                points: [point]
+            });
+        } else {
+            localStrokes[localStrokes.length - 1].points.push(point);
+        }
         drawStroke(ctx, stroke, lastPoint);
         lastPoint = point;
         socket.emit('drawing_strokes', { strokes: [stroke] });
-    }
-
-    function appendChat(container, data) {
-        const item = document.createElement('li');
-        const speaker = document.createElement('strong');
-        speaker.textContent = data.nickname + ': ';
-        item.append(speaker, document.createTextNode(data.message));
-        if (data.correct) item.classList.add('correct-answer');
-        container.appendChild(item);
-        container.scrollTop = container.scrollHeight;
     }
 
     canvas.addEventListener('pointerdown', (event) => {
@@ -105,18 +131,47 @@ registerUserApp('drawing', (root) => {
     });
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-    chatForm.addEventListener('submit', (event) => {
+    answerForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        const message = chatInput.value.trim();
-        if (!message) return;
-        socket.emit('game_chat_message', { message }, (response) => {
-            if (response && response.ok) chatInput.value = '';
-            else showError((response && response.message) || '메시지를 보내지 못했습니다.');
+        const answer = answerInput.value.trim();
+        if (!answer || !currentAnswer || canDraw || alreadySolved || answerPending) return;
+        answerInput.value = '';
+        clearAnswerError();
+        if (normalizeAnswer(answer) !== normalizeAnswer(currentAnswer)) {
+            showWrongAnswer();
+            return;
+        }
+
+        const submittedRoundNumber = currentRoundNumber;
+        answerPending = true;
+        updateAnswerControls();
+        socket.emit('answer_submit', { answer }, (response) => {
+            answerPending = false;
+            if (response && response.ok && response.correct) {
+                if (currentRoundNumber === submittedRoundNumber) {
+                    alreadySolved = true;
+                    updateAnswerControls();
+                }
+                window.alert('정답입니다!');
+            } else if (response && response.ok) {
+                updateAnswerControls();
+                showWrongAnswer();
+            } else {
+                updateAnswerControls();
+                showError((response && response.message) || '정답을 확인하지 못했습니다.');
+            }
         });
     });
 
+    answerInput.addEventListener('input', clearAnswerError);
+
     $('#undo-button').addEventListener('click', () => {
-        if (canDraw && !drawing) socket.emit('drawing_undo');
+        if (!canDraw || drawing) return;
+        socket.emit('drawing_undo', (response) => {
+            if (!response || !response.ok) return;
+            localStrokes.pop();
+            replaceDrawing(localStrokes);
+        });
     });
 
     scope.on('game_error', (data) => showError(data.message));
@@ -139,34 +194,30 @@ registerUserApp('drawing', (root) => {
         } else if (state.phase === 'finished') {
             gameStatus.textContent = '게임이 끝났습니다.';
         }
+        if (Object.prototype.hasOwnProperty.call(state, 'self_solved')) {
+            alreadySolved = state.self_solved;
+            updateAnswerControls();
+        }
     });
-
-    scope.on('drawing_strokes', (data) => {
-        if (data.id === socket.id) return;
-        data.strokes.forEach((stroke) => {
-            drawStroke(ctx, stroke, stroke.begin ? null : lastPoint);
-            lastPoint = stroke.points[stroke.points.length - 1];
-        });
-    });
-
-    scope.on('drawing_cleared', () => {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        lastPoint = null;
-    });
-
-    scope.on('drawing_state', (data) => replaceDrawing(data.strokes));
 
     scope.on('round_started', (round) => {
         canDraw = round.drawer_sid === socket.id;
+        currentAnswer = round.answer;
+        currentRoundNumber = round.number;
+        alreadySolved = false;
+        answerPending = false;
+        clearAnswerError();
+        canvas.hidden = !canDraw;
         drawingControls.hidden = !canDraw;
         drawerWord.hidden = !canDraw;
-        drawerWord.textContent = '';
+        drawerWord.textContent = canDraw ? '제시어: ' + currentAnswer : '';
+        updateAnswerControls();
+        localStrokes = [];
+        replaceDrawing(localStrokes);
         playArea.hidden = false;
         finalStatistics.hidden = true;
         roundTitle.textContent = '라운드 ' + round.number + ' / ' + round.total
             + ' · ' + round.drawer_name + '님이 그림을 그립니다 (' + round.theme + ')';
-        normalChat.replaceChildren();
-        solvedChat.replaceChildren();
         if (countdownTimer) window.clearInterval(countdownTimer);
         const deadline = performance.now() + round.duration * 1000;
         const updateCountdown = () => {
@@ -174,24 +225,23 @@ registerUserApp('drawing', (root) => {
         };
         updateCountdown();
         countdownTimer = window.setInterval(updateCountdown, 250);
-        socket.emit('drawing_sync', (response) => replaceDrawing(response.strokes || []));
-    });
-
-    scope.on('drawer_word', (data) => {
-        drawerWord.textContent = '제시어: ' + data.word;
     });
 
     scope.on('round_finished', (data) => {
         roundTitle.textContent = '정답: ' + data.word + ' · 그림: ' + data.drawer_name
             + ' · 정답자 ' + data.solved.length + '명 · ' + data.seconds + '초';
-    });
-
-    scope.on('game_chat', (data) => {
-        appendChat(data.channel === 'solved' ? solvedChat : normalChat, data);
+        currentAnswer = null;
+        currentRoundNumber = null;
+        answerPending = false;
+        updateAnswerControls();
     });
 
     scope.on('game_finished', (data) => {
         playArea.hidden = true;
+        currentAnswer = null;
+        currentRoundNumber = null;
+        answerPending = false;
+        updateAnswerControls();
         finalStatistics.hidden = false;
         gameStatus.textContent = '모든 참가자가 한 번씩 그림을 그렸습니다.';
         playerStatistics.replaceChildren();
