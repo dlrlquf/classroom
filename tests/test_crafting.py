@@ -3,14 +3,14 @@ from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import crafting
+from apps.game import crafting
 from resource_catalog import RESOURCE_CHOICES
-from teams import TeamManager
+from apps.game.teams import TeamManager
 
 
 class CraftingGameTests(unittest.TestCase):
     def setUp(self):
-        self.emit_patch = patch("crafting.socketio.emit")
+        self.emit_patch = patch("apps.game.crafting.socketio.emit")
         self.emit_patch.start()
         self.addCleanup(self.emit_patch.stop)
         self.set_participants(
@@ -50,9 +50,9 @@ class CraftingGameTests(unittest.TestCase):
 
     def host_call(self, callback):
         with (
-            patch("crafting._is_host", return_value=True),
+            patch("apps.game.crafting._is_host", return_value=True),
             patch(
-                "crafting.lobby.online_user_sessions",
+                "apps.game.crafting.lobby.online_user_sessions",
                 return_value=self.sessions,
             ),
         ):
@@ -69,11 +69,11 @@ class CraftingGameTests(unittest.TestCase):
                 SimpleNamespace(sid=session[2]),
             ),
             patch(
-                "crafting.lobby.get_user_by_sid",
+                "apps.game.crafting.lobby.get_user_by_sid",
                 return_value=(client_id, {"name": session[1]}),
             ),
             patch(
-                "crafting.lobby.online_user_sessions",
+                "apps.game.crafting.lobby.online_user_sessions",
                 return_value=self.sessions,
             ),
         ):
@@ -96,7 +96,7 @@ class CraftingGameTests(unittest.TestCase):
     def start_game(self):
         self.assertTrue(self.start_preparation()["ok"])
         self.select_goods_for_all()
-        with patch("crafting.random.shuffle"):
+        with patch("apps.game.crafting.random.shuffle"):
             result = self.host_call(crafting.on_crafting_start)
         self.assertTrue(result["ok"])
 
@@ -214,7 +214,7 @@ class CraftingGameTests(unittest.TestCase):
             team_game["deck"].clear()
 
         with patch(
-            "crafting.lobby.online_user_sessions",
+            "apps.game.crafting.lobby.online_user_sessions",
             return_value=self.sessions,
         ):
             crafting.broadcast_state()

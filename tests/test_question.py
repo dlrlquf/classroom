@@ -3,12 +3,12 @@ import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from flask import Flask
 
 import lobby
-import question
+from apps.classroom import question
 import routes
 from database import close_db, get_db, init_app
 
@@ -71,8 +71,8 @@ class QuestionTests(unittest.TestCase):
             patch.object(lobby, "request", SimpleNamespace(sid="user-sid")),
             patch("lobby.events.join_game", return_value=None),
             patch("lobby._broadcast_participants"),
-            patch("truefalse.broadcast_state"),
-            patch("crafting.broadcast_state"),
+            patch("apps.classroom.truefalse.broadcast_state"),
+            patch("apps.game.crafting.broadcast_state"),
         ):
             result = lobby.on_user_join(
                 {
@@ -84,6 +84,145 @@ class QuestionTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertIsNone(users["1234567890123456"]["class_id"])
+
+    def test_host_can_request_name_change_from_online_participant(self):
+        client_id = "1234567890123456"
+        users = {
+            client_id: {
+                "name": "홍길동",
+                "sid": "user-sid",
+                "online": True,
+            }
+        }
+        requests = set()
+        with (
+            patch.object(lobby, "_users", users),
+            patch.object(lobby, "_name_change_requests", requests),
+            patch("routes._is_admin_ip_allowed", return_value=True),
+            patch("lobby.socketio.emit") as emit,
+        ):
+            result = lobby.on_participant_name_change_request(
+                {"client_id": client_id}
+            )
+
+        self.assertEqual(result, {"ok": True})
+        self.assertIn(client_id, requests)
+        emit.assert_called_once_with(
+            "name_change_requested",
+            {"current_name": "홍길동"},
+            to="user-sid",
+        )
+
+    def test_requested_participant_can_change_name(self):
+        client_id = "1234567890123456"
+        user = {
+            "name": "홍길동",
+            "sid": "user-sid",
+            "online": True,
+            "class_id": 1,
+        }
+        users = {client_id: user}
+        requests = {client_id}
+        with (
+            self.app.test_request_context(),
+            patch.object(lobby, "_users", users),
+            patch.object(lobby, "_name_change_requests", requests),
+            patch.object(lobby, "request", SimpleNamespace(sid="user-sid")),
+            patch("lobby.events.rename_player") as rename_player,
+            patch("lobby._broadcast_participants") as broadcast_participants,
+            patch("apps.classroom.truefalse.broadcast_state") as truefalse_broadcast,
+            patch("apps.game.crafting.rename_participant") as crafting_rename,
+            patch("apps.classroom.resource_finder.rename_participant") as resource_rename,
+            patch("landgrab.rename_player") as landgrab_rename,
+        ):
+            result = lobby.on_participant_change_name({"name": "새이름"})
+
+        self.assertEqual(
+            result,
+            {"ok": True, "name": "새이름", "previous_name": "홍길동"},
+        )
+        self.assertEqual(user["name"], "새이름")
+        self.assertNotIn(client_id, requests)
+        rename_player.assert_called_once_with("user-sid", "새이름")
+        broadcast_participants.assert_called_once_with()
+        truefalse_broadcast.assert_called_once_with()
+        crafting_rename.assert_called_once_with(client_id, "새이름")
+        resource_rename.assert_called_once_with(client_id, "새이름")
+        landgrab_rename.assert_called_once_with(client_id, "새이름")
+
+    def test_name_change_requires_host_request_and_unique_name(self):
+        client_id = "1234567890123456"
+        user = {
+            "name": "홍길동",
+            "sid": "user-sid",
+            "online": True,
+            "class_id": 1,
+        }
+        users = {
+            client_id: user,
+            "6543210987654321": {
+                "name": "다른참가자",
+                "sid": "other-sid",
+                "online": True,
+                "class_id": 1,
+            },
+        }
+        requests = set()
+        with (
+            self.app.test_request_context(),
+            patch.object(lobby, "_users", users),
+            patch.object(lobby, "_name_change_requests", requests),
+            patch.object(lobby, "request", SimpleNamespace(sid="user-sid")),
+        ):
+            not_requested = lobby.on_participant_change_name({"name": "새이름"})
+            requests.add(client_id)
+            duplicate = lobby.on_participant_change_name(
+                {"name": "다른참가자"}
+            )
+
+        self.assertFalse(not_requested["ok"])
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(user["name"], "홍길동")
+        self.assertIn(client_id, requests)
+
+    def test_host_can_kick_participant_and_revoke_admin_access(self):
+        client_id = "1234567890123456"
+        user = {
+            "name": "홍길동",
+            "sid": "user-sid",
+            "online": True,
+            "admin_token": "admin-token",
+        }
+        users = {client_id: user}
+        requests = {client_id}
+        with (
+            patch.object(lobby, "_users", users),
+            patch.object(lobby, "_name_change_requests", requests),
+            patch.object(lobby, "_admin_client_id", client_id),
+            patch("routes._is_admin_ip_allowed", return_value=True),
+            patch("lobby.socketio.emit") as emit,
+            patch.object(
+                lobby.socketio,
+                "server",
+                SimpleNamespace(disconnect=Mock()),
+            ) as socketio_server,
+            patch("lobby._broadcast_participants") as broadcast_participants,
+            patch("apps.classroom.truefalse.broadcast_state") as truefalse_broadcast,
+            patch("apps.game.crafting.broadcast_state") as crafting_broadcast,
+        ):
+            result = lobby.on_participant_kick({"client_id": client_id})
+            admin_client_id = lobby._admin_client_id
+
+        self.assertEqual(result, {"ok": True})
+        self.assertFalse(user["online"])
+        self.assertNotIn("admin_token", user)
+        self.assertNotIn(client_id, requests)
+        self.assertIsNone(admin_client_id)
+        emit.assert_called_once_with("participant_kicked", to="user-sid")
+        socketio_server.disconnect.assert_called_once_with("user-sid")
+        broadcast_participants.assert_called_once_with()
+        truefalse_broadcast.assert_called_once_with()
+        crafting_broadcast.assert_called_once_with()
 
     def test_class_start_grants_admin_to_selected_online_participant(self):
         client_id = "1234567890123456"
@@ -126,18 +265,115 @@ class QuestionTests(unittest.TestCase):
             [call.args[:2] for call in emit.call_args_list],
         )
 
+    def test_admin_participant_setting_grants_admin_immediately(self):
+        client_id = "1234567890123456"
+        users = {
+            "old-admin": {
+                "name": "이전 관리자",
+                "sid": "old-sid",
+                "online": True,
+                "admin_token": "old-token",
+            },
+            client_id: {
+                "name": "홍길동",
+                "sid": "user-sid",
+                "online": True,
+            },
+        }
+        with (
+            patch.multiple(
+                lobby,
+                _class_started=True,
+                _admin_client_id="old-admin",
+                _users=users,
+            ),
+            patch("routes._is_admin_ip_allowed", return_value=True),
+            patch.object(lobby, "request", SimpleNamespace(sid="host-sid")),
+            patch("lobby.socketio.emit") as emit,
+        ):
+            result = lobby.on_lobby_set_admin_participant(
+                {"admin_client_id": client_id}
+            )
+
+        self.assertEqual(
+            result,
+            {
+                "ok": True,
+                "admin_client_id": client_id,
+                "class_started": True,
+            },
+        )
+        self.assertNotIn("admin_token", users["old-admin"])
+        self.assertIn("admin_token", users[client_id])
+        emit.assert_called_once_with(
+            "admin_granted",
+            {"token": users[client_id]["admin_token"]},
+            to="user-sid",
+        )
+
+    def test_admin_participant_setting_before_start_is_saved(self):
+        client_id = "1234567890123456"
+        users = {
+            client_id: {
+                "name": "홍길동",
+                "sid": "user-sid",
+                "online": True,
+            }
+        }
+        with (
+            patch.multiple(
+                lobby,
+                _class_started=False,
+                _admin_client_id=None,
+                _users=users,
+            ),
+            patch("routes._is_admin_ip_allowed", return_value=True),
+            patch.object(lobby, "request", SimpleNamespace(sid="host-sid")),
+            patch("lobby.socketio.emit") as emit,
+        ):
+            result = lobby.on_lobby_set_admin_participant(
+                {"admin_client_id": client_id}
+            )
+            self.assertEqual(lobby._admin_client_id, client_id)
+
+        self.assertTrue(result["ok"])
+        emit.assert_not_called()
+
     def test_class_stop_event_ends_session_and_clears_active_app(self):
         with (
             patch("routes._is_admin_ip_allowed", return_value=True),
             patch.object(lobby, "is_class_started", return_value=True),
             patch.object(lobby, "stop_class") as stop,
             patch.object(lobby, "set_active_app") as set_active_app,
+            patch.object(lobby, "request", SimpleNamespace(sid="host-sid")),
         ):
-            result = lobby.on_lobby_stop_class()
+            result = lobby.on_lobby_stop_class({})
 
         self.assertEqual(result, {"ok": True, "class_started": False})
-        stop.assert_called_once_with()
+        stop.assert_called_once_with(skip_sid="host-sid")
         set_active_app.assert_called_once_with(None)
+
+    def test_stop_class_skips_requesting_host_until_acknowledged(self):
+        state = patch.multiple(
+            lobby,
+            _class_started=True,
+            _host_view_path="/admin-home",
+            _users={},
+        )
+        state.start()
+        self.addCleanup(state.stop)
+        with (
+            patch("lobby.socketio.emit") as emit,
+            patch("lobby._broadcast_participants"),
+        ):
+            lobby.stop_class(skip_sid="host-sid")
+
+        emit.assert_any_call(
+            "host_view_changed",
+            {"path": "/"},
+            room="hosts",
+            skip_sid="host-sid",
+        )
 
     def test_opening_home_does_not_end_the_class(self):
         with (
@@ -159,14 +395,14 @@ class QuestionTests(unittest.TestCase):
             self.app.test_request_context(),
             patch.object(question, "request", SimpleNamespace(sid="user-sid")),
             patch(
-                "question.lobby.get_user_by_sid",
+                "apps.classroom.question.lobby.get_user_by_sid",
                 return_value=(
                     "device-id",
                     {"name": "홍길동", "sid": "user-sid", "class_id": 1},
                 ),
             ),
-            patch("question.lobby.get_selected_class_id", return_value=1),
-            patch("question.socketio.emit") as emit,
+            patch("apps.classroom.question.lobby.get_selected_class_id", return_value=1),
+            patch("apps.classroom.question.socketio.emit") as emit,
         ):
             result = question.on_ask_question(
                 {"question": "  이 단원은 다시 설명해 주실 수 있나요?  "}
@@ -205,13 +441,13 @@ class QuestionTests(unittest.TestCase):
             self.app.test_request_context(),
             patch.object(question, "request", SimpleNamespace(sid="user-sid")),
             patch(
-                "question.lobby.get_user_by_sid",
+                "apps.classroom.question.lobby.get_user_by_sid",
                 return_value=(
                     "device-id",
                     {"name": "홍길동", "sid": "user-sid", "class_id": 1},
                 ),
             ),
-            patch("question.lobby.get_selected_class_id", return_value=1),
+            patch("apps.classroom.question.lobby.get_selected_class_id", return_value=1),
         ):
             result = question.on_ask_question({"question": "질문"})
 
@@ -229,10 +465,10 @@ class QuestionTests(unittest.TestCase):
             self.app.test_request_context(),
             patch.object(question, "_is_host", return_value=True),
             patch(
-                "question.lobby.get_selected_class",
+                "apps.classroom.question.lobby.get_selected_class",
                 return_value={"id": 1, "name": "1반"},
             ),
-            patch("question.socketio.emit"),
+            patch("apps.classroom.question.socketio.emit"),
         ):
             created = question.on_create_question_session({"name": "  정리 시간  "})
             selected = question.on_select_question_session({"session_id": 2})
@@ -260,7 +496,7 @@ class QuestionTests(unittest.TestCase):
             self.app.test_request_context(),
             patch.object(question, "_is_host", return_value=True),
             patch(
-                "question.lobby.get_selected_class",
+                "apps.classroom.question.lobby.get_selected_class",
                 return_value={"id": 1, "name": "1반"},
             ),
         ):

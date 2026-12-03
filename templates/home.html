@@ -38,12 +38,16 @@
         {% if not selected_class or class_started %}disabled{% endif %}>수업 시작</button>
     <button id="home-stop-class" type="button" class="item-btn"
         {% if not class_started %}hidden{% endif %}>수업 종료</button>
-    <label class="home-admin-select" for="admin-participant-select">
-        관리자 참가자
-        <select id="admin-participant-select">
-            <option value="">지정 안 함 (호스트만 관리자)</option>
-        </select>
-    </label>
+    <div class="home-admin-setting">
+        <label class="home-admin-select" for="admin-participant-select">
+            관리자 참가자
+            <select id="admin-participant-select"
+                data-applied-client-id="{{ admin_client_id or '' }}">
+                <option value="">지정 안 함 (호스트만 관리자)</option>
+            </select>
+        </label>
+        <button id="home-apply-admin" type="button" class="item-btn">설정</button>
+    </div>
     <p id="home-class-status" role="status" aria-live="polite">
         {% if class_started %}수업이 진행 중입니다.
         {% elif not classes %}먼저 자리 배치에서 반을 추가해 주세요.{% endif %}

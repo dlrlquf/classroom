@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 from flask import request
 from flask_socketio import join_room
 
+from apps.game import events
 from database import get_db
-import events
 from extensions import socketio
 
 # 방 -> 앱 목록. 새 앱은 여기에 추가한다. 아직 구현되지 않은 앱은 ready=False.
@@ -95,6 +95,12 @@ ROOMS = {
                 "ready": True,
             },
             {
+                "id": "landfliip",
+                "name": "땅따먹기2",
+                "description": "팀을 구성해 인접한 타일을 차지하며 영토를 넓힙니다.",
+                "ready": True,
+            },
+            {
                 "id": "crafting",
                 "name": "자원으로 물건 만들기",
                 "description": "자원을 모아 물건을 만드는 게임입니다.",
@@ -145,6 +151,7 @@ _active_app = None
 _selected_class_id = None
 _class_started = False
 _admin_client_id = None
+_name_change_requests = set()
 _host_view_path = None
 
 
@@ -155,6 +162,11 @@ def get_code():
 def get_host_view_path():
     with _lock:
         return _host_view_path
+
+
+def get_admin_client_id():
+    with _lock:
+        return _admin_client_id
 
 
 def get_class_list():
@@ -217,7 +229,7 @@ def clear_selected_class(class_id):
             get_db().commit()
 
 
-def stop_class():
+def stop_class(skip_sid=None):
     global _class_started, _host_view_path
     with _lock:
         host_view_changed = _host_view_path != "/"
@@ -229,9 +241,15 @@ def stop_class():
         for user in _users.values():
             if user["online"]:
                 user["online"] = False
+        _name_change_requests.clear()
     socketio.emit("class_stopped")
     if host_view_changed:
-        socketio.emit("host_view_changed", {"path": "/"}, room="hosts")
+        socketio.emit(
+            "host_view_changed",
+            {"path": "/"},
+            room="hosts",
+            skip_sid=skip_sid,
+        )
     for sid in online_sids:
         socketio.server.disconnect(sid)
     _broadcast_participants()
@@ -350,6 +368,24 @@ def online_user_sessions():
         ]
 
 
+def online_user_sessions_for_class(class_id):
+    with _lock:
+        return [
+            (client_id, user["name"], user["sid"])
+            for client_id, user in _users.items()
+            if user["online"] and user.get("class_id") == class_id
+        ]
+
+
+def online_user_sids_for_class(class_id):
+    with _lock:
+        return [
+            user["sid"]
+            for user in _users.values()
+            if user["online"] and user.get("class_id") == class_id
+        ]
+
+
 def _error(message):
     return {"ok": False, "message": message}
 
@@ -398,7 +434,6 @@ def on_host_view_sync(data=None):
 
 @socketio.on("host_view_navigate")
 def on_host_view_navigate(data=None):
-    global _host_view_path
     from routes import _is_admin_ip_allowed
 
     if not _is_admin_ip_allowed():
@@ -407,15 +442,25 @@ def on_host_view_navigate(data=None):
     if not _is_valid_host_view_path(path):
         return _error("호스트 화면 경로가 올바르지 않습니다.")
     join_room("hosts")
+    set_host_view_path(path, skip_sid=request.sid)
+    return {"ok": True, "path": path}
+
+
+def set_host_view_path(path, skip_sid=None):
+    global _host_view_path
     with _lock:
+        if _host_view_path == path:
+            return False
         _host_view_path = path
+    kwargs = {"room": "hosts"}
+    if skip_sid is not None:
+        kwargs["skip_sid"] = skip_sid
     socketio.emit(
         "host_view_changed",
         {"path": path},
-        room="hosts",
-        skip_sid=request.sid,
+        **kwargs,
     )
-    return {"ok": True, "path": path}
+    return True
 
 
 @socketio.on("host_view_refresh")
@@ -442,17 +487,19 @@ def on_host_view_refresh(data=None):
 def on_disconnect(sid):
     with _lock:
         changed = False
-        for user in _users.values():
+        for client_id, user in _users.items():
             if user["sid"] == sid and user["online"]:
                 user["online"] = False
+                _name_change_requests.discard(client_id)
                 changed = True
     if changed:
         _broadcast_participants()
-        import truefalse
-        import crafting
+        from apps.classroom import truefalse
+        from apps.game import crafting, landfliip
 
         truefalse.broadcast_state()
         crafting.broadcast_state()
+        landfliip.broadcast_team_state()
 
 
 @socketio.on("participants_sync")
@@ -464,6 +511,109 @@ def on_participants_sync():
     join_room("hosts")
     with _lock:
         return {"ok": True, "participants": _participants_locked()}
+
+
+@socketio.on("participant_name_change_request")
+def on_participant_name_change_request(data=None):
+    from routes import _is_admin_ip_allowed
+
+    if not _is_admin_ip_allowed():
+        return _error("호스트만 이름 변경을 요청할 수 있습니다.")
+    client_id = data.get("client_id") if isinstance(data, dict) else None
+    if not isinstance(client_id, str):
+        return _error("참가자 정보가 올바르지 않습니다.")
+    with _lock:
+        user = _users.get(client_id)
+        if user is None or not user["online"]:
+            return _error("참가자가 현재 접속해 있지 않습니다.")
+        _name_change_requests.add(client_id)
+        sid = user["sid"]
+        current_name = user["name"]
+    socketio.emit(
+        "name_change_requested",
+        {"current_name": current_name},
+        to=sid,
+    )
+    return {"ok": True}
+
+
+@socketio.on("participant_kick")
+def on_participant_kick(data=None):
+    global _admin_client_id
+    from routes import _is_admin_ip_allowed
+
+    if not _is_admin_ip_allowed():
+        return _error("호스트만 참가자를 내보낼 수 있습니다.")
+    client_id = data.get("client_id") if isinstance(data, dict) else None
+    if not isinstance(client_id, str):
+        return _error("참가자 정보가 올바르지 않습니다.")
+    with _lock:
+        user = _users.get(client_id)
+        if user is None or not user["online"]:
+            return _error("참가자가 현재 접속해 있지 않습니다.")
+        sid = user["sid"]
+        user["online"] = False
+        _name_change_requests.discard(client_id)
+        if client_id == _admin_client_id:
+            _admin_client_id = None
+            user.pop("admin_token", None)
+
+    socketio.emit("participant_kicked", to=sid)
+    socketio.server.disconnect(sid)
+    _broadcast_participants()
+    from apps.classroom import truefalse
+    from apps.game import crafting, landfliip
+
+    truefalse.broadcast_state()
+    crafting.broadcast_state()
+    landfliip.broadcast_team_state()
+    return {"ok": True}
+
+
+@socketio.on("participant_change_name")
+def on_participant_change_name(data=None):
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str):
+        return _error("새 이름을 입력해 주세요.")
+    name = data["name"].strip()
+    if not events.is_valid_nickname(name):
+        return _error("이름은 1~16자이며 한글, 영문, 숫자를 사용할 수 있습니다.")
+
+    with _lock:
+        identity = next(
+            (
+                (client_id, user)
+                for client_id, user in _users.items()
+                if user["sid"] == request.sid and user["online"]
+            ),
+            None,
+        )
+        if identity is None:
+            return _error("현재 참가자로 접속되어 있지 않습니다.")
+        client_id, user = identity
+        if client_id not in _name_change_requests:
+            return _error("호스트가 이름 변경을 요청하지 않았습니다.")
+        if any(
+            other_id != client_id
+            and other["online"]
+            and other["name"].casefold() == name.casefold()
+            for other_id, other in _users.items()
+        ):
+            return _error("이미 사용 중인 이름입니다.")
+        old_name = user["name"]
+        user["name"] = name
+        _name_change_requests.discard(client_id)
+
+    events.rename_player(request.sid, name)
+    _broadcast_participants()
+    from apps.classroom import resource_finder, truefalse
+    from apps.game import crafting, landfliip, landgrab
+
+    truefalse.broadcast_state()
+    crafting.rename_participant(client_id, name)
+    landfliip.broadcast_team_state()
+    resource_finder.rename_participant(client_id, name)
+    landgrab.rename_player(client_id, name)
+    return {"ok": True, "name": name, "previous_name": old_name}
 
 
 @socketio.on("user_join")
@@ -522,11 +672,12 @@ def on_user_join(data=None):
     _broadcast_participants()
     if admin_token is not None:
         socketio.emit("admin_granted", {"token": admin_token}, to=request.sid)
-    import truefalse
-    import crafting
+    from apps.classroom import truefalse
+    from apps.game import crafting, landfliip
 
     truefalse.broadcast_state()
     crafting.broadcast_state()
+    landfliip.broadcast_team_state()
     return {
         "ok": True,
         "app": active_app,
@@ -559,6 +710,7 @@ def on_lobby_start_class(data=None):
     if selected_class is None:
         return _error("선택한 반을 찾을 수 없습니다.")
     admin_sid = None
+    admin_token = None
     with _lock:
         _admin_client_id = admin_client_id
         _host_view_path = "/admin-home"
@@ -595,14 +747,59 @@ def on_lobby_start_class(data=None):
     return {"ok": True, "class": selected_class}
 
 
+@socketio.on("lobby_set_admin_participant")
+def on_lobby_set_admin_participant(data=None):
+    global _admin_client_id
+    from routes import _is_admin_ip_allowed
+
+    if not _is_admin_ip_allowed():
+        return _error("호스트만 관리자 참가자를 설정할 수 있습니다.")
+    if not isinstance(data, dict):
+        return _error("관리자 참가자 정보가 올바르지 않습니다.")
+    admin_client_id = data.get("admin_client_id")
+    if admin_client_id is not None and not isinstance(admin_client_id, str):
+        return _error("관리자 참가자 정보가 올바르지 않습니다.")
+
+    admin_sid = None
+    with _lock:
+        if admin_client_id is not None:
+            admin_user = _users.get(admin_client_id)
+            if admin_user is None or not admin_user["online"]:
+                return _error("관리자로 지정할 참가자가 현재 접속해 있지 않습니다.")
+        for user in _users.values():
+            user.pop("admin_token", None)
+        _admin_client_id = admin_client_id
+        if _class_started and admin_client_id is not None:
+            admin_user = _users[admin_client_id]
+            admin_user["admin_token"] = secrets.token_urlsafe(32)
+            admin_token = admin_user["admin_token"]
+            admin_sid = admin_user["sid"]
+        class_started = _class_started
+
+    if admin_sid is not None:
+        socketio.emit(
+            "admin_granted",
+            {"token": admin_token},
+            to=admin_sid,
+        )
+    return {
+        "ok": True,
+        "admin_client_id": admin_client_id,
+        "class_started": class_started,
+    }
+
+
 @socketio.on("lobby_stop_class")
-def on_lobby_stop_class():
+def on_lobby_stop_class(data=None):
     from routes import _is_admin_ip_allowed
 
     if not _is_admin_ip_allowed():
         return _error("호스트만 수업을 종료할 수 있습니다.")
     if not is_class_started():
         return {"ok": True, "class_started": False}
-    stop_class()
+    stop_class(skip_sid=request.sid)
+    from apps.game import landfliip
+
+    landfliip.reset_for_class_end()
     set_active_app(None)
     return {"ok": True, "class_started": False}

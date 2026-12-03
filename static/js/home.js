@@ -3,6 +3,7 @@ const createForm = document.querySelector('#home-class-create-form');
 const createName = document.querySelector('#home-class-create-name');
 const startButton = document.querySelector('#home-start-class');
 const stopButton = document.querySelector('#home-stop-class');
+const applyAdminButton = document.querySelector('#home-apply-admin');
 const classStatus = document.querySelector('#home-class-status');
 const adminParticipantSelect = document.querySelector('#admin-participant-select');
 let selectedClassId = classList.dataset.selectedClassId
@@ -10,6 +11,8 @@ let selectedClassId = classList.dataset.selectedClassId
     : null;
 let startRequested = false;
 let stopRequested = false;
+let adminSettingRequested = false;
+let appliedAdminClientId = adminParticipantSelect.dataset.appliedClientId || null;
 
 function setStatus(message, isError = false) {
     classStatus.textContent = message;
@@ -132,7 +135,7 @@ function startCurrentClass() {
     if (!selectedClassId) return;
     socket.emit('lobby_start_class', {
         class_id: selectedClassId,
-        admin_client_id: adminParticipantSelect.value || null
+        admin_client_id: appliedAdminClientId
     }, (response) => {
         if (!response || !response.ok) {
             setStatus(
@@ -151,6 +154,45 @@ function startCurrentClass() {
     });
 }
 
+function applyAdminParticipant() {
+    const adminClientId = adminParticipantSelect.value || null;
+    adminSettingRequested = true;
+    applyAdminButton.disabled = true;
+    setStatus('관리자 참가자 설정을 적용하는 중입니다...');
+    if (socket.connected) {
+        submitAdminParticipantSetting(adminClientId);
+    } else {
+        socket.connect();
+    }
+}
+
+function submitAdminParticipantSetting(adminClientId) {
+    socket.emit(
+        'lobby_set_admin_participant',
+        { admin_client_id: adminClientId },
+        (response) => {
+            adminSettingRequested = false;
+            applyAdminButton.disabled = false;
+            if (!response || !response.ok) {
+                setStatus(
+                    (response && response.message)
+                        || '관리자 참가자 설정을 적용하지 못했습니다.',
+                    true
+                );
+                return;
+            }
+            appliedAdminClientId = adminClientId;
+            adminParticipantSelect.dataset.appliedClientId = adminClientId || '';
+            const name = adminClientId
+                ? adminParticipantSelect.selectedOptions[0].textContent
+                : null;
+            setStatus(name
+                ? `${name}님을 관리자로 ${response.class_started ? '지정했습니다.' : '설정했습니다. 수업 시작 시 권한이 적용됩니다.'}`
+                : '관리자 참가자 설정을 해제했습니다.');
+        }
+    );
+}
+
 function stopCurrentClass() {
     socket.emit('lobby_stop_class', {}, (response) => {
         stopRequested = false;
@@ -167,6 +209,9 @@ function stopCurrentClass() {
         stopButton.disabled = false;
         startButton.disabled = !selectedClassId;
         setStatus('수업을 종료했습니다.');
+        if (window.location.pathname !== '/') {
+            window.location.replace('/');
+        }
     });
 }
 
@@ -204,6 +249,8 @@ startButton.addEventListener('click', () => {
     }
 });
 
+applyAdminButton.addEventListener('click', applyAdminParticipant);
+
 stopButton.addEventListener('click', () => {
     if (!classStarted || stopRequested) return;
     stopButton.disabled = true;
@@ -219,6 +266,9 @@ stopButton.addEventListener('click', () => {
 socket.on('connect', () => {
     if (startRequested) startCurrentClass();
     if (stopRequested) stopCurrentClass();
+    if (adminSettingRequested) {
+        submitAdminParticipantSetting(adminParticipantSelect.value || null);
+    }
 });
 socket.on('connect_error', () => {
     if (startRequested) {
@@ -230,6 +280,11 @@ socket.on('connect_error', () => {
         stopRequested = false;
         stopButton.disabled = false;
         setStatus('수업을 종료하지 못했습니다.', true);
+    }
+    if (adminSettingRequested) {
+        adminSettingRequested = false;
+        applyAdminButton.disabled = false;
+        setStatus('관리자 참가자 설정을 적용하지 못했습니다.', true);
     }
 });
 

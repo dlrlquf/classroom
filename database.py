@@ -85,14 +85,13 @@ def init_app(app):
             );
             CREATE TABLE IF NOT EXISTS response_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                class_id INTEGER REFERENCES seating_classes(id),
                 module_type TEXT NOT NULL,
                 prompt TEXT NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('active', 'closed')),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 ended_at TEXT
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS one_active_response_run
-                ON response_runs(status) WHERE status = 'active';
             CREATE TABLE IF NOT EXISTS response_answers (
                 run_id INTEGER NOT NULL REFERENCES response_runs(id),
                 client_id TEXT NOT NULL,
@@ -140,6 +139,33 @@ def init_app(app):
             );
             DROP TABLE IF EXISTS users;
             """
+        )
+        response_run_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(response_runs)")
+        }
+        if "class_id" not in response_run_columns:
+            db.execute(
+                "ALTER TABLE response_runs ADD COLUMN "
+                "class_id INTEGER REFERENCES seating_classes(id)"
+            )
+        selected_class = db.execute(
+            "SELECT value FROM settings WHERE key = 'selected_class_id'"
+        ).fetchone()
+        if selected_class is not None:
+            try:
+                selected_class_id = int(selected_class["value"])
+            except (TypeError, ValueError):
+                selected_class_id = None
+            if selected_class_id is not None:
+                db.execute(
+                    "UPDATE response_runs SET class_id = ? WHERE class_id IS NULL",
+                    (selected_class_id,),
+                )
+        db.execute("DROP INDEX IF EXISTS one_active_response_run")
+        db.execute(
+            "CREATE UNIQUE INDEX one_active_response_run "
+            "ON response_runs(class_id) "
+            "WHERE status = 'active' AND class_id IS NOT NULL"
         )
         question_legacy_tables = {
             row["name"] for row in db.execute(

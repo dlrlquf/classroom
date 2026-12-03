@@ -7,6 +7,10 @@ const nameInput = document.querySelector('#name-input');
 const codeInputs = Array.from(document.querySelectorAll('.code-input'));
 const lobbyStatus = document.querySelector('#join-status');
 const adminSessionStatus = document.querySelector('#admin-session-status');
+const nameChangePanel = document.querySelector('#name-change-panel');
+const nameChangeForm = document.querySelector('#name-change-form');
+const nameChangeInput = document.querySelector('#name-change-input');
+const nameChangeStatus = document.querySelector('#name-change-status');
 
 function fillCodeInputs(value, startIndex = 0) {
     const digits = String(value).replace(/\D/g, '').slice(0, codeInputs.length - startIndex);
@@ -122,11 +126,14 @@ function loadFragment(appId) {
 }
 
 function loadScript(appId) {
+    const scriptUrl = userAppScriptUrls[appId];
+    if (!scriptUrl) {
+        return Promise.reject(new Error('script URL not configured for ' + appId));
+    }
     if (!scriptCache[appId]) {
         scriptCache[appId] = new Promise((resolve, reject) => {
             const script = document.createElement('script');
-            script.src = userAppScriptUrls[appId] ||
-                '/static/js/apps/' + encodeURIComponent(appId) + '_user.js';
+            script.src = scriptUrl;
             script.onload = resolve;
             script.onerror = () => {
                 delete scriptCache[appId];
@@ -245,6 +252,57 @@ lobbyForm.addEventListener('submit', (event) => {
         nameInput.value.trim(),
         codeInputs.map((input) => input.value).join('')
     );
+});
+
+nameChangeForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    socket.emit(
+        'participant_change_name',
+        { name: nameChangeInput.value.trim() },
+        (response) => {
+            if (!response || !response.ok) {
+                nameChangeStatus.textContent = (response && response.message)
+                    || '이름을 변경하지 못했습니다.';
+                nameChangeStatus.classList.add('error');
+                return;
+            }
+            const session = loadSession();
+            if (session) {
+                session.name = response.name;
+                localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+            }
+            nameInput.value = response.name;
+            nameChangePanel.hidden = true;
+            nameChangeInput.value = '';
+            nameChangeStatus.textContent = '';
+            nameChangeStatus.classList.remove('error');
+            lobbyStatus.textContent = `이름이 ${response.name}(으)로 변경되었습니다.`;
+        }
+    );
+});
+
+socket.on('name_change_requested', (data) => {
+    nameChangeInput.value = '';
+    nameChangeStatus.textContent = data && data.current_name
+        ? `현재 이름: ${data.current_name}`
+        : '';
+    nameChangeStatus.classList.remove('error');
+    nameChangePanel.hidden = false;
+    nameChangeInput.focus();
+});
+
+socket.on('participant_kicked', () => {
+    localStorage.removeItem(SESSION_KEY);
+    pendingJoin = null;
+    stopWaitingForClass();
+    socket.disconnect();
+    renderToken += 1;
+    clearApp();
+    nameChangePanel.hidden = true;
+    lobbyPanel.hidden = false;
+    lobbyStatus.textContent =
+        '호스트가 접속을 종료했습니다. 다시 참가하려면 이름과 접속 코드를 입력하세요.';
+    lobbyStatus.classList.remove('error');
 });
 
 socket.on('app_changed', (data) => {

@@ -10,16 +10,17 @@ from flask import Flask
 from database import init_app as init_database
 from extensions import socketio
 from routes import bp
-import events  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import question  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import landgrab  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.classroom import question  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.classroom import responses  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.classroom import resource_finder  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.classroom import seating  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.classroom import truefalse  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.game import crafting  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.game import events  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.game import landgrab  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.game import landfliip  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.game import mindgame  # noqa: F401  (소켓 이벤트 핸들러 등록용)
 import lobby  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import mindgame  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import responses  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import resource_finder  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import seating  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import truefalse  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import crafting  # noqa: F401  (소켓 이벤트 핸들러 등록용)
 
 PORT = 5000
 

@@ -34,6 +34,20 @@
 
 <p id="admin-session-status" role="status" aria-live="polite" hidden></p>
 
+<section id="name-change-panel" class="name-change-overlay" hidden>
+    <div class="name-change-dialog" role="dialog" aria-modal="true"
+        aria-labelledby="name-change-title">
+        <h2 id="name-change-title">이름 변경 요청</h2>
+        <p>호스트가 이름 변경을 요청했습니다. 사용할 이름을 입력해 주세요.</p>
+        <form id="name-change-form">
+            <label for="name-change-input">새 이름</label>
+            <input id="name-change-input" maxlength="16" autocomplete="nickname" required>
+            <button type="submit" class="item-btn">이름 변경</button>
+        </form>
+        <p id="name-change-status" role="status" aria-live="polite"></p>
+    </div>
+</section>
+
 {# 호스트가 앱을 고르면 해당 앱 화면이 이 영역에 교체되어 들어온다. #}
 <div id="app-root"></div>
 
@@ -48,7 +62,16 @@
     const initialClassStarted = {{ class_started | tojson }};
     const adminHomeUrl = {{ url_for('main.admin_home') | tojson }};
     const userAppScriptUrls = {
-        landgrab: {{ url_for('landgrab.static', filename='js/landgrab_user.js') | tojson }}
+        truefalse: {{ url_for('static', filename='js/apps/classroom/truefalse_user.js') | tojson }},
+        responses: {{ url_for('static', filename='js/apps/classroom/responses_user.js') | tojson }},
+        resource_finder: {{ url_for('static', filename='js/apps/classroom/resource_finder_user.js') | tojson }},
+        seating: {{ url_for('static', filename='js/apps/classroom/seating_user.js') | tojson }},
+        question: {{ url_for('static', filename='js/apps/classroom/question_user.js') | tojson }},
+        drawing: {{ url_for('static', filename='js/apps/game/drawing_user.js', v='7') | tojson }},
+        mindgame: {{ url_for('static', filename='js/apps/game/mindgame_user.js') | tojson }},
+        crafting: {{ url_for('static', filename='js/apps/game/crafting_user.js') | tojson }},
+        landgrab: {{ url_for('landgrab.static', filename='js/landgrab_user.js') | tojson }},
+        landfliip: {{ url_for('static', filename='js/apps/game/landfliip_user.js') | tojson }}
     };
 </script>
 <script>
@@ -90,6 +113,7 @@
     })();
 </script>
 <script src="{{ url_for('landgrab.static', filename='js/landgrab_map.js') }}"></script>
-<script src="{{ url_for('static', filename='js/user.js', v='4') }}"
+<script src="{{ url_for('static', filename='js/apps/game/landfliip_map.js') }}"></script>
+<script src="{{ url_for('static', filename='js/user.js', v='7') }}"
     onerror="document.documentElement.dataset.userScriptFailed = 'true'"></script>
 {% endblock %}

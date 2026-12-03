@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import seating
+from apps.classroom import seating
 
 
 class SeatingSyncTests(unittest.TestCase):

@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import resource_finder
+from apps.classroom import resource_finder
 
 
 class ResourceFinderTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class ResourceFinderTests(unittest.TestCase):
                 SimpleNamespace(sid="participant-sid"),
             ),
             patch(
-                "resource_finder.lobby.get_user_by_sid",
+                "apps.classroom.resource_finder.lobby.get_user_by_sid",
                 return_value=("participant-id", {"name": "참가자"}),
             ),
         ):
@@ -68,7 +68,7 @@ class ResourceFinderTests(unittest.TestCase):
                 SimpleNamespace(sid="participant-sid"),
             ),
             patch(
-                "resource_finder.lobby.get_user_by_sid",
+                "apps.classroom.resource_finder.lobby.get_user_by_sid",
                 return_value=("participant-id", {"name": "참가자"}),
             ),
         ):
@@ -87,10 +87,10 @@ class ResourceFinderTests(unittest.TestCase):
                 SimpleNamespace(sid="participant-sid"),
             ),
             patch(
-                "resource_finder.lobby.get_user_by_sid",
+                "apps.classroom.resource_finder.lobby.get_user_by_sid",
                 return_value=("participant-id", {"name": "참가자"}),
             ),
-            patch("resource_finder.socketio.emit") as emit,
+            patch("apps.classroom.resource_finder.socketio.emit") as emit,
         ):
             resource_finder._started = True
             first = resource_finder.on_resource_choose({"choice": "bean"})
@@ -125,9 +125,9 @@ class ResourceFinderTests(unittest.TestCase):
             "name": "참가자",
         }
         with (
-            patch("resource_finder._is_host", return_value=True),
-            patch("resource_finder.join_room"),
-            patch("resource_finder.socketio.emit") as emit,
+            patch("apps.classroom.resource_finder._is_host", return_value=True),
+            patch("apps.classroom.resource_finder.join_room"),
+            patch("apps.classroom.resource_finder.socketio.emit") as emit,
         ):
             result = resource_finder.on_resource_start()
 
@@ -150,9 +150,9 @@ class ResourceFinderTests(unittest.TestCase):
             "name": "참가자",
         }
         with (
-            patch("resource_finder._is_host", return_value=True),
-            patch("resource_finder.join_room"),
-            patch("resource_finder.socketio.emit") as emit,
+            patch("apps.classroom.resource_finder._is_host", return_value=True),
+            patch("apps.classroom.resource_finder.join_room"),
+            patch("apps.classroom.resource_finder.socketio.emit") as emit,
         ):
             resource_finder._started = True
             result = resource_finder.on_resource_reset()

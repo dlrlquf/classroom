@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import events
+from apps.game import events
 
 
 class AnswerSubmissionTests(unittest.TestCase):
@@ -25,6 +25,7 @@ class AnswerSubmissionTests(unittest.TestCase):
             _scores={"drawer": 0, "player": 0},
             _answer_times={"drawer": [], "player": []},
             _participants={"drawer": "Drawer", "player": "Player"},
+            _host_sids=set(),
         )
         self.state.start()
         self.addCleanup(self.state.stop)
@@ -32,9 +33,9 @@ class AnswerSubmissionTests(unittest.TestCase):
     def test_correct_answer_updates_score_and_broadcasts_state(self):
         with (
             patch.object(events, "request", SimpleNamespace(sid="player")),
-            patch("events.time.monotonic", return_value=12),
-            patch("events._should_finish_round_locked", return_value=False),
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.time.monotonic", return_value=12),
+            patch("apps.game.events._should_finish_round_locked", return_value=False),
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             result = events.on_answer_submit({"answer": "apple"})
 
@@ -42,14 +43,111 @@ class AnswerSubmissionTests(unittest.TestCase):
         emit.assert_called_once()
         self.assertEqual(emit.call_args.args[0], "game_state")
         state = emit.call_args.args[1]
+        self.assertEqual(state["round"]["solved_count"], 1)
         player = next(player for player in state["players"] if player["nickname"] == "Player")
         self.assertTrue(player["solved"])
+        self.assertNotIn("score", player)
+
+    def test_player_scores_are_sent_only_in_host_game_state(self):
+        state = patch.multiple(
+            events,
+            _phase="playing",
+            _players={"player": {"nickname": "Player"}},
+            _participants={"player": "Player"},
+            _scores={"player": 2},
+            _round={
+                "number": 1,
+                "drawer_sid": "player",
+                "ends_at": 70,
+                "solved": set(),
+            },
+            _round_duration=60,
+            _host_sids={"host"},
+        )
+        state.start()
+        self.addCleanup(state.stop)
+
+        with patch("apps.game.events.socketio.emit") as emit:
+            events._emit_game_state()
+
+        public_state = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "game_state"
+        )
+        host_state = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "host_game_state"
+        )
+        self.assertNotIn("score", public_state["players"][0])
+        self.assertEqual(host_state["players"][0]["score"], 2)
+        self.assertEqual(
+            next(
+                call.kwargs["to"]
+                for call in emit.call_args_list
+                if call.args[0] == "host_game_state"
+            ),
+            "host",
+        )
+
+    def test_final_statistics_are_sent_only_to_hosts(self):
+        state = patch.multiple(
+            events,
+            _phase="playing",
+            _players={"drawer": {"nickname": "Drawer"}},
+            _participants={"drawer": "Drawer"},
+            _scores={"drawer": 0},
+            _answer_times={"drawer": []},
+            _round={
+                "id": 1,
+                "number": 1,
+                "drawer_sid": "drawer",
+                "started_monotonic": 10,
+                "word": "apple",
+                "solved": set(),
+            },
+            _round_results=[],
+            _round_index=0,
+            _round_duration=60,
+            _order=["drawer"],
+            _host_sids={"host"},
+        )
+        state.start()
+        self.addCleanup(state.stop)
+
+        with (
+            patch("apps.game.events.time.monotonic", return_value=12),
+            patch("apps.game.events.socketio.emit") as emit,
+        ):
+            events._finish_round()
+
+        public_result = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "game_finished"
+        )
+        host_result = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "host_game_finished"
+        )
+        self.assertNotIn("statistics", public_result)
+        self.assertIn("statistics", host_result)
+        self.assertEqual(
+            next(
+                call.kwargs["to"]
+                for call in emit.call_args_list
+                if call.args[0] == "host_game_finished"
+            ),
+            "host",
+        )
 
     def test_wrong_answer_is_rejected_without_broadcast(self):
         events._round["word"] = "사과"
         with (
             patch.object(events, "request", SimpleNamespace(sid="player")),
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             result = events.on_answer_submit({"answer": "정답은 사과입니다"})
 
@@ -61,9 +159,9 @@ class AnswerSubmissionTests(unittest.TestCase):
         events._round["word"] = "사과"
         with (
             patch.object(events, "request", SimpleNamespace(sid="player")),
-            patch("events.time.monotonic", return_value=12),
-            patch("events._should_finish_round_locked", return_value=False),
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.time.monotonic", return_value=12),
+            patch("apps.game.events._should_finish_round_locked", return_value=False),
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             result = events.on_answer_submit({"answer": "사과"})
 
@@ -73,7 +171,7 @@ class AnswerSubmissionTests(unittest.TestCase):
     def test_drawer_cannot_submit_an_answer(self):
         with (
             patch.object(events, "request", SimpleNamespace(sid="drawer")),
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             result = events.on_answer_submit({"answer": "apple"})
 
@@ -104,9 +202,9 @@ class RoundAnswerDeliveryTests(unittest.TestCase):
                 _round={"id": 1},
                 _host_sids=set(),
             ),
-            patch("events._game_state_locked", return_value={}),
-            patch("events.socketio.emit") as emit,
-            patch("events.socketio.start_background_task"),
+            patch("apps.game.events._game_state_locked", return_value={}),
+            patch("apps.game.events.socketio.emit") as emit,
+            patch("apps.game.events.socketio.start_background_task"),
         ):
             events._broadcast_round(round_data)
 
@@ -143,7 +241,7 @@ class DrawingRoutingTests(unittest.TestCase):
         ]
         with (
             patch.object(events, "request", SimpleNamespace(sid="drawer")),
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             result = events.on_drawing_strokes({"strokes": strokes})
 
@@ -168,7 +266,7 @@ class DrawingRoutingTests(unittest.TestCase):
         events._strokes = [{"color": "#202124", "width": 6, "begin": True, "points": [[10, 20]]}]
         with (
             patch.object(events, "request", SimpleNamespace(sid="drawer")),
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             result = events.on_drawing_undo()
 
@@ -201,8 +299,8 @@ class GameSyncTests(unittest.TestCase):
 
         with (
             patch.object(events, "request", SimpleNamespace(sid="player")),
-            patch("events.resend_game_view") as resend,
-            patch("events.socketio.emit") as emit,
+            patch("apps.game.events.resend_game_view") as resend,
+            patch("apps.game.events.socketio.emit") as emit,
         ):
             events.on_game_sync()
 
@@ -211,6 +309,56 @@ class GameSyncTests(unittest.TestCase):
         self.assertEqual(emit.call_args.args[0], "game_state")
         self.assertEqual(emit.call_args.kwargs["to"], "player")
         self.assertTrue(emit.call_args.args[1]["self_solved"])
+
+
+class ManualGameEndTests(unittest.TestCase):
+    def test_host_can_end_game_and_only_top_five_are_sent(self):
+        state = patch.multiple(
+            events,
+            _host_sids={"host"},
+            _phase="playing",
+            _round={"id": 4},
+            _strokes=[{"points": [[1, 1]]}],
+            _players={},
+            _participants={},
+            _scores={},
+            _answer_times={},
+        )
+        state.start()
+        self.addCleanup(state.stop)
+        players = [
+            {"nickname": "Player " + str(number), "correct_count": 6 - number}
+            for number in range(7)
+        ]
+
+        with (
+            patch.object(events, "request", SimpleNamespace(sid="host")),
+            patch(
+                "apps.game.events._statistics_locked",
+                return_value={"players": players, "rounds": [{"number": 1}]},
+            ),
+            patch("apps.game.events.socketio.emit") as emit,
+        ):
+            result = events.on_game_end()
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(events._phase, "finished")
+        self.assertIsNone(events._round)
+        self.assertEqual(events._strokes, [])
+        public_result = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "game_finished"
+        )
+        host_result = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "host_game_finished"
+        )
+        self.assertTrue(public_result["ended_early"])
+        self.assertTrue(host_result["top_five_only"])
+        self.assertEqual(len(host_result["statistics"]["players"]), 5)
+        self.assertEqual(host_result["statistics"]["rounds"], [])
 
 
 if __name__ == "__main__":

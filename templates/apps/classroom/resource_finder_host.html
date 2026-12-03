@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+
+{% block title %}자원 찾기{% endblock %}
+
+{% block host_content %}
+<h1>자원 찾기</h1>
+<p id="resource-finder-host-status" role="status" aria-live="polite">
+    진행을 시작하면 참가자가 자원을 선택할 수 있습니다.
+</p>
+<ul id="resource-finder-counts" class="resource-finder-counts" aria-live="polite">
+    {% for resource in resource_choices %}
+    <li class="resource-finder-count-item">
+        <button type="button" class="resource-finder-count-toggle"
+            data-resource-toggle="{{ resource.id }}" aria-expanded="false"
+            aria-controls="resource-selected-{{ resource.id }}">
+            <span class="resource-finder-icon" aria-hidden="true">{{ resource.icon }}</span>
+            <span>{{ resource.name }}</span>
+            <strong id="resource-count-{{ resource.id }}">0명</strong>
+        </button>
+        <ul id="resource-selected-{{ resource.id }}"
+            class="resource-finder-selected-names"
+            aria-label="{{ resource.name }} 선택 참가자" hidden></ul>
+    </li>
+    {% endfor %}
+</ul>
+<button type="button" id="resource-finder-start" class="item-btn">진행 시작</button>
+<button type="button" id="resource-finder-reset" class="item-btn" hidden>초기화</button>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/apps/classroom/resource_finder_host.js') }}"></script>
+{% endblock %}

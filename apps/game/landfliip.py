@@ -1,0 +1,565 @@
+import threading
+import time
+
+from flask import request
+from flask_socketio import join_room
+
+from apps.game.teams import TeamManager
+from database import get_db
+from extensions import socketio
+import lobby
+
+
+HOST_ROOM = "landfliip_hosts"
+GAME_ROOM = "landfliip"
+USER_ROOM_PREFIX = "landfliip_user_"
+MAX_TEAMS = 32
+TEAM_CHOICE_LIMIT = 4
+ACTION_COOLDOWN = 1.0
+MAP_SIZES = {
+    "small": (20, 14),
+    "medium": (28, 20),
+    "large": (36, 26),
+}
+NEIGHBORS = ((1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1), (1, -1))
+TEAM_COLORS = (
+    "#e11d48",
+    "#2563eb",
+    "#16a34a",
+    "#ea580c",
+    "#9333ea",
+    "#0891b2",
+    "#ca8a04",
+    "#db2777",
+)
+
+_lock = threading.RLock()
+_teams = TeamManager(mode="host", team_count=2, max_team_count=MAX_TEAMS)
+_mode = "random"
+_phase = "setup"
+_configured = False
+_map_size = "medium"
+_tile_owners = {}
+_first_selections = set()
+_last_action_at = {}
+_roster = {}
+_game_class_id = None
+
+
+def _is_host():
+    from routes import _is_admin_ip_allowed
+
+    return _is_admin_ip_allowed()
+
+
+def _team_color(team_id):
+    if team_id <= len(TEAM_COLORS):
+        return TEAM_COLORS[team_id - 1]
+    hue = (team_id * 137.508) % 360
+    return f"hsl({hue:.0f} 65% 45%)"
+
+
+def _team_state_locked():
+    state = _teams.host_state()
+    teams = [
+        {
+            "id": team["id"],
+            "name": team["name"],
+            "color": _team_color(team["id"]),
+            "members": team["members"],
+            "member_count": len(team["members"]),
+        }
+        for team in state["teams"]
+    ]
+    return {
+        "mode": _mode,
+        "phase": _phase,
+        "configured": _configured,
+        "team_count": state["team_count"],
+        "teams": teams,
+        "unassigned": state["unassigned"],
+        "participants": state["participants"],
+        "map_size": _map_size,
+        "max_team_size": TEAM_CHOICE_LIMIT if _mode == "participant" else None,
+    }
+
+
+def _public_team_state_locked():
+    state = _team_state_locked()
+    return {
+        "mode": state["mode"],
+        "phase": state["phase"],
+        "configured": state["configured"],
+        "team_count": state["team_count"],
+        "map_size": state["map_size"],
+        "teams": [
+            {
+                "id": team["id"],
+                "name": team["name"],
+                "color": team["color"],
+                "member_count": team["member_count"],
+                "members": [{"name": member["name"]} for member in team["members"]],
+            }
+            for team in state["teams"]
+        ],
+        "unassigned_count": len(state["unassigned"]),
+        "max_team_size": state["max_team_size"],
+    }
+
+
+def _claimed_tiles_locked():
+    return [
+        [q, r, team_id]
+        for (q, r), team_id in sorted(
+            _tile_owners.items(), key=lambda item: (item[0][1], item[0][0])
+        )
+    ]
+
+
+def _participant_state_locked(client_id):
+    state = _teams.participant_state(client_id)
+    state["teams"] = [
+        {**team, "color": _team_color(team["id"])}
+        for team in state["teams"]
+    ]
+    if state["team"] is not None:
+        state["team"]["color"] = _team_color(state["team"]["id"])
+    return {
+        "mode": _mode,
+        "phase": _phase,
+        "configured": _configured,
+        "team_count": state["team_count"],
+        "team": state["team"],
+        "teams": state["teams"],
+        "map_size": _map_size,
+        "max_team_size": TEAM_CHOICE_LIMIT if _mode == "participant" else None,
+        "claimed_tiles": _claimed_tiles_locked(),
+    }
+
+
+def _host_state_locked():
+    return {
+        **_team_state_locked(),
+        "claimed_tiles": _claimed_tiles_locked(),
+    }
+
+
+def _reset_for_class_locked(class_id):
+    global _teams, _mode, _phase, _configured, _map_size
+    global _tile_owners, _first_selections, _last_action_at, _roster
+    global _game_class_id
+
+    if _game_class_id == class_id:
+        return
+    _teams = TeamManager(mode="host", team_count=2, max_team_count=MAX_TEAMS)
+    _mode = "random"
+    _phase = "setup"
+    _configured = False
+    _map_size = "medium"
+    _tile_owners = {}
+    _first_selections = set()
+    _last_action_at = {}
+    _roster = {}
+    _game_class_id = class_id
+
+
+def _seating_team_groups(columns, rows, seats, sessions):
+    participant_ids_by_name = {}
+    for client_id, name, _ in sessions:
+        participant_ids_by_name.setdefault(name.casefold(), []).append(client_id)
+
+    seats_by_order = {
+        seat["seat_order"]: seat["student_name"]
+        for seat in seats
+    }
+    groups = []
+    for row_start in range(0, rows, 2):
+        for column_start in range(0, columns, 2):
+            members = []
+            for row in range(row_start, min(row_start + 2, rows)):
+                for column in range(column_start, min(column_start + 2, columns)):
+                    name = seats_by_order.get(row * columns + column)
+                    if not name:
+                        continue
+                    available = participant_ids_by_name.get(name.casefold())
+                    if available:
+                        members.append(available.pop(0))
+            if len(members) in (3, 4):
+                groups.append(members)
+    return groups
+
+
+def _load_seating_groups(class_id, sessions):
+    db = get_db()
+    class_row = db.execute(
+        "SELECT columns_count, rows_count FROM seating_classes WHERE id = ?",
+        (class_id,),
+    ).fetchone()
+    if class_row is None:
+        return None, "선택한 반의 자리 배치를 찾을 수 없습니다."
+    seats = db.execute(
+        "SELECT seat_order, student_name FROM seating_seats "
+        "WHERE class_id = ? ORDER BY seat_order",
+        (class_id,),
+    ).fetchall()
+    return _seating_team_groups(
+        class_row["columns_count"],
+        class_row["rows_count"],
+        seats,
+        sessions,
+    ), None
+
+
+def _session_participants(sessions):
+    return {client_id: name for client_id, name, _ in sessions}
+
+
+def broadcast_team_state():
+    class_id = lobby.get_selected_class_id()
+    if class_id is None:
+        return
+    sessions = lobby.online_user_sessions_for_class(class_id)
+    with _lock:
+        if class_id != _game_class_id:
+            return
+        if _phase == "setup":
+            _teams.set_participants(_session_participants(sessions))
+        else:
+            for client_id, name, _ in sessions:
+                _teams.rename_participant(client_id, name)
+        public_state = _public_team_state_locked()
+        host_state = _host_state_locked()
+        participant_states = [
+            (client_id, _participant_state_locked(client_id))
+            for client_id, _, _ in sessions
+            if client_id in _teams.participants
+        ]
+    socketio.emit("landfliip_team_state", public_state, to=GAME_ROOM)
+    socketio.emit("landfliip_host_state", host_state, to=HOST_ROOM)
+    for client_id, state in participant_states:
+        socketio.emit(
+            "landfliip_user_state",
+            state,
+            to=USER_ROOM_PREFIX + client_id,
+        )
+
+
+@socketio.on("landfliip_sync")
+def on_landfliip_sync():
+    if _is_host():
+        class_id = lobby.get_selected_class_id()
+        if class_id is None:
+            return {"ok": False, "message": "먼저 반을 선택해 주세요."}
+        join_room(HOST_ROOM)
+        join_room(GAME_ROOM)
+        sessions = lobby.online_user_sessions_for_class(class_id)
+        with _lock:
+            _reset_for_class_locked(class_id)
+            if _phase == "setup":
+                _teams.set_participants(_session_participants(sessions))
+            return {"ok": True, **_host_state_locked()}
+
+    client_id, user = lobby.get_user_by_sid(request.sid)
+    if client_id is None:
+        return {"ok": False, "message": "먼저 접속해 주세요."}
+    class_id = user["class_id"]
+    join_room(GAME_ROOM)
+    join_room(USER_ROOM_PREFIX + client_id)
+    sessions = lobby.online_user_sessions_for_class(class_id)
+    with _lock:
+        _reset_for_class_locked(class_id)
+        if _phase == "setup":
+            _teams.set_participants(_session_participants(sessions))
+        elif client_id not in _roster:
+            return {
+                "ok": False,
+                "message": "게임이 시작된 뒤에는 새로 참가할 수 없습니다.",
+            }
+        return {"ok": True, **_participant_state_locked(client_id)}
+
+
+@socketio.on("landfliip_team_configure")
+def on_landfliip_team_configure(data=None):
+    global _mode, _configured, _game_class_id
+
+    if not _is_host():
+        return {"ok": False, "message": "호스트만 팀을 설정할 수 있습니다."}
+    if not isinstance(data, dict):
+        return {"ok": False, "message": "팀 설정이 올바르지 않습니다."}
+    mode = data.get("mode")
+    team_count = data.get("team_count")
+    if mode not in ("seating", "random", "participant"):
+        return {"ok": False, "message": "팀 구성 방식을 선택해 주세요."}
+    class_id = lobby.get_selected_class_id()
+    if class_id is None:
+        return {"ok": False, "message": "먼저 반을 선택해 주세요."}
+    sessions = lobby.online_user_sessions_for_class(class_id)
+    seating_groups = None
+    if mode == "seating":
+        seating_groups, message = _load_seating_groups(class_id, sessions)
+        if message:
+            return {"ok": False, "message": message}
+        if len(seating_groups) > MAX_TEAMS:
+            return {
+                "ok": False,
+                "message": f"자리 배치로는 최대 {MAX_TEAMS}개 팀까지 만들 수 있습니다.",
+            }
+        team_count = max(2, len(seating_groups))
+    elif (
+        isinstance(team_count, bool)
+        or not isinstance(team_count, int)
+        or not 2 <= team_count <= 8
+    ):
+        return {"ok": False, "message": "팀 수는 2개에서 8개 사이여야 합니다."}
+
+    participants = _session_participants(sessions)
+    with _lock:
+        _reset_for_class_locked(class_id)
+        if _phase != "setup":
+            return {
+                "ok": False,
+                "message": "게임이 진행 중일 때는 팀을 변경할 수 없습니다.",
+            }
+        _teams.set_participants(participants)
+        manager_mode = "host" if mode == "seating" else mode
+        ok, message = _teams.configure(manager_mode, team_count)
+        if not ok:
+            return {"ok": False, "message": message}
+        _teams.set_participants(participants)
+        if seating_groups is not None:
+            for team_id, members in enumerate(seating_groups, 1):
+                for client_id in members:
+                    _teams.assign(client_id, team_id)
+        _mode = mode
+        _configured = True
+        _game_class_id = class_id
+    broadcast_team_state()
+    return {"ok": True}
+
+
+@socketio.on("landfliip_team_randomize")
+def on_landfliip_team_randomize():
+    if not _is_host():
+        return {"ok": False, "message": "호스트만 참가자를 다시 배정할 수 있습니다."}
+    class_id = lobby.get_selected_class_id()
+    if class_id is None:
+        return {"ok": False, "message": "먼저 반을 선택해 주세요."}
+    sessions = lobby.online_user_sessions_for_class(class_id)
+    with _lock:
+        _reset_for_class_locked(class_id)
+        if _phase != "setup" or _mode != "random":
+            return {"ok": False, "message": "무작위 배정 모드에서만 사용할 수 있습니다."}
+        _teams.set_participants(_session_participants(sessions))
+        _teams.randomize()
+    broadcast_team_state()
+    return {"ok": True}
+
+
+@socketio.on("landfliip_team_assign")
+def on_landfliip_team_assign(data=None):
+    if not _is_host():
+        return {"ok": False, "message": "호스트만 자리 기반 팀 배정을 변경할 수 있습니다."}
+    if not isinstance(data, dict):
+        return {"ok": False, "message": "팀 배정 정보가 올바르지 않습니다."}
+    client_id = data.get("client_id")
+    if not isinstance(client_id, str):
+        return {"ok": False, "message": "참가자 정보가 올바르지 않습니다."}
+    class_id = lobby.get_selected_class_id()
+    if class_id is None:
+        return {"ok": False, "message": "먼저 반을 선택해 주세요."}
+    with _lock:
+        _reset_for_class_locked(class_id)
+        if _phase != "setup" or _mode != "seating":
+            return {"ok": False, "message": "자리 기반 분배에서만 사용할 수 있습니다."}
+        ok, message = _teams.assign(client_id, data.get("team_id"))
+        if not ok:
+            return {"ok": False, "message": message}
+    broadcast_team_state()
+    return {"ok": True}
+
+
+@socketio.on("landfliip_team_choose")
+def on_landfliip_team_choose(data=None):
+    client_id, user = lobby.get_user_by_sid(request.sid)
+    if client_id is None:
+        return {"ok": False, "message": "먼저 접속해 주세요."}
+    if not isinstance(data, dict):
+        return {"ok": False, "message": "팀 선택 정보가 올바르지 않습니다."}
+    sessions = lobby.online_user_sessions_for_class(user["class_id"])
+    with _lock:
+        if _phase != "setup" or _mode != "participant":
+            return {"ok": False, "message": "참가자가 팀을 선택할 수 없는 상태입니다."}
+        if user["class_id"] != _game_class_id:
+            return {"ok": False, "message": "현재 반의 게임에 참가할 수 없습니다."}
+        _teams.set_participants(_session_participants(sessions))
+        team_id = data.get("team_id")
+        if (
+            isinstance(team_id, int)
+            and not isinstance(team_id, bool)
+            and _teams.assignments.get(client_id) != team_id
+            and sum(assigned == team_id for assigned in _teams.assignments.values())
+            >= TEAM_CHOICE_LIMIT
+        ):
+            return {
+                "ok": False,
+                "message": f"팀은 최대 {TEAM_CHOICE_LIMIT}명까지 선택할 수 있습니다.",
+            }
+        ok, message = _teams.choose_team(client_id, team_id)
+        if not ok:
+            return {"ok": False, "message": message}
+        user_state = _participant_state_locked(client_id)
+    broadcast_team_state()
+    return {"ok": True, **user_state}
+
+
+@socketio.on("landfliip_start")
+def on_landfliip_start(data=None):
+    global _phase, _map_size, _tile_owners, _first_selections
+    global _last_action_at, _roster
+
+    if not _is_host():
+        return {"ok": False, "message": "호스트만 게임을 시작할 수 있습니다."}
+    if not isinstance(data, dict) or data.get("map_size") not in MAP_SIZES:
+        return {"ok": False, "message": "지도 크기를 선택해 주세요."}
+    class_id = lobby.get_selected_class_id()
+    if class_id is None:
+        return {"ok": False, "message": "먼저 반을 선택해 주세요."}
+    sessions = lobby.online_user_sessions_for_class(class_id)
+    with _lock:
+        _reset_for_class_locked(class_id)
+        if _phase != "setup" or not _configured:
+            return {"ok": False, "message": "먼저 팀을 설정해 주세요."}
+        _teams.set_participants(_session_participants(sessions))
+        state = _teams.host_state()
+        if not state["participants"]:
+            return {"ok": False, "message": "참가자가 한 명도 없습니다."}
+        if state["unassigned"]:
+            return {"ok": False, "message": "모든 참가자를 팀에 배정해 주세요."}
+        active_teams = [team for team in state["teams"] if team["members"]]
+        if len(active_teams) < 2:
+            return {"ok": False, "message": "게임을 시작하려면 두 팀 이상이 필요합니다."}
+        _roster = {
+            member["id"]: {
+                "name": member["name"],
+                "team_id": team["id"],
+                "team_name": team["name"],
+            }
+            for team in state["teams"]
+            for member in team["members"]
+        }
+        _map_size = data["map_size"]
+        _tile_owners = {}
+        _first_selections = set()
+        _last_action_at = {}
+        _phase = "running"
+        game_state = {"phase": _phase, "map_size": _map_size}
+    broadcast_team_state()
+    socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
+    return {"ok": True}
+
+
+@socketio.on("landfliip_tile_claim")
+def on_landfliip_tile_claim(data=None):
+    if not isinstance(data, dict):
+        return {"ok": False, "message": "타일 정보가 올바르지 않습니다."}
+    q, r = data.get("q"), data.get("r")
+    if (
+        isinstance(q, bool)
+        or not isinstance(q, int)
+        or isinstance(r, bool)
+        or not isinstance(r, int)
+    ):
+        return {"ok": False, "message": "타일 위치가 올바르지 않습니다."}
+    client_id, user = lobby.get_user_by_sid(request.sid)
+    if client_id is None:
+        return {"ok": False, "message": "먼저 접속해 주세요."}
+    now = time.monotonic()
+    with _lock:
+        if _phase != "running":
+            return {"ok": False, "message": "현재 게임이 진행 중이 아닙니다."}
+        if user["class_id"] != _game_class_id:
+            return {"ok": False, "message": "현재 반의 게임에 참가할 수 없습니다."}
+        player = _roster.get(client_id)
+        if player is None:
+            return {"ok": False, "message": "게임 시작 후에는 참가할 수 없습니다."}
+        columns, rows = MAP_SIZES[_map_size]
+        if not 0 <= q < columns or not 0 <= r < rows:
+            return {"ok": False, "message": "지도 밖의 타일입니다."}
+        last_action = _last_action_at.get(client_id)
+        if last_action is not None and now - last_action < ACTION_COOLDOWN:
+            return {
+                "ok": False,
+                "message": "타일 선택은 1초 간격으로 할 수 있습니다.",
+                "retry_after_ms": max(
+                    1,
+                    int((ACTION_COOLDOWN - (now - last_action)) * 1000),
+                ),
+            }
+        _last_action_at[client_id] = now
+        team_id = player["team_id"]
+        if _tile_owners.get((q, r)) == team_id:
+            return {"ok": False, "message": "이미 우리 팀이 차지한 타일입니다."}
+        if client_id in _first_selections and not any(
+            _tile_owners.get((q + dq, r + dr)) == team_id
+            for dq, dr in NEIGHBORS
+        ):
+            return {
+                "ok": False,
+                "message": "우리 팀 타일과 인접한 곳만 선택할 수 있습니다.",
+            }
+        _tile_owners[(q, r)] = team_id
+        _first_selections.add(client_id)
+    change = {"q": q, "r": r, "team_id": team_id}
+    socketio.emit("landfliip_tile_changed", change, to=GAME_ROOM)
+    return {"ok": True, **change, "retry_after_ms": int(ACTION_COOLDOWN * 1000)}
+
+
+@socketio.on("landfliip_end")
+def on_landfliip_end():
+    global _phase
+
+    if not _is_host():
+        return {"ok": False, "message": "호스트만 게임을 종료할 수 있습니다."}
+    with _lock:
+        if _phase != "running":
+            return {"ok": False, "message": "진행 중인 게임이 없습니다."}
+        _phase = "finished"
+        game_state = {"phase": _phase, "map_size": _map_size}
+    socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
+    return {"ok": True}
+
+
+@socketio.on("landfliip_reset")
+def on_landfliip_reset():
+    global _phase, _tile_owners, _first_selections, _last_action_at, _roster
+
+    if not _is_host():
+        return {"ok": False, "message": "호스트만 게임을 초기화할 수 있습니다."}
+    with _lock:
+        _phase = "setup"
+        _tile_owners = {}
+        _first_selections = set()
+        _last_action_at = {}
+        _roster = {}
+        game_state = {"phase": _phase, "map_size": _map_size}
+    broadcast_team_state()
+    socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
+    return {"ok": True}
+
+
+def reset_for_class_end():
+    global _teams, _mode, _phase, _configured, _map_size
+    global _tile_owners, _first_selections, _last_action_at, _roster
+    global _game_class_id
+
+    with _lock:
+        _teams = TeamManager(mode="host", team_count=2, max_team_count=MAX_TEAMS)
+        _mode = "random"
+        _phase = "setup"
+        _configured = False
+        _map_size = "medium"
+        _tile_owners = {}
+        _first_selections = set()
+        _last_action_at = {}
+        _roster = {}
+        _game_class_id = None

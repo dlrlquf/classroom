@@ -1,0 +1,28 @@
+<h1>그림 맞히기</h1>
+<section class="room-panel">
+    <h2>참가자 <span id="player-count">0</span>명</h2>
+    <ul id="player-list" class="player-list" aria-live="polite"></ul>
+    <p id="game-status" role="status" aria-live="polite">호스트가 게임을 준비하고 있습니다.</p>
+</section>
+
+<section id="play-area" hidden>
+    <h2 id="round-title">라운드 준비 중</h2>
+    <p>남은 시간: <strong id="round-countdown">--</strong></p>
+    <p id="drawer-word" class="drawer-word" hidden></p>
+    <div class="game-canvas-wrap">
+        <canvas id="drawing-canvas" width="800" height="500" aria-label="그림판" hidden></canvas>
+    </div>
+    <div id="drawing-controls" class="drawing-controls" hidden>
+        <label>색상 <input id="drawing-color" type="color" value="#202124"></label>
+        <label>굵기 <input id="drawing-width" type="range" min="2" max="24" value="6"></label>
+        <button type="button" id="undo-button" class="item-btn">되돌리기</button>
+    </div>
+
+    <form id="answer-form" class="answer-form" hidden>
+        <label for="answer-input">정답 입력</label>
+        <p id="answer-error" class="answer-error" aria-live="polite" hidden></p>
+        <input id="answer-input" maxlength="200" autocomplete="off" required>
+        <button id="answer-button" type="submit" class="item-btn">확인</button>
+    </form>
+</section>
+

@@ -32,6 +32,10 @@ from lobby import (
 bp = Blueprint("main", __name__)
 
 
+def _app_template_dir(room_id):
+    return "classroom" if room_id == "class" else room_id
+
+
 def _is_admin_ip_allowed():
     if lobby.is_admin_sid(getattr(request, "sid", None)):
         return True
@@ -85,7 +89,6 @@ def synchronize_host_view():
         "main.admin_home",
         "main.room",
         "main.app_page",
-        "main.admin_redirect",
     ):
         return None
     current_path = lobby.get_host_view_path()
@@ -95,7 +98,7 @@ def synchronize_host_view():
     if request.query_string:
         requested_path += "?" + request.query_string.decode("latin-1")
     if requested_path != current_path:
-        return redirect(current_path)
+        lobby.set_host_view_path(requested_path)
     return None
 
 
@@ -136,12 +139,13 @@ def inject_host_context():
 
 @bp.route("/")
 def home():
-    from lobby import get_class_list, get_selected_class
+    from lobby import get_admin_client_id, get_class_list, get_selected_class
 
     return render_template(
         "home.html",
         classes=get_class_list(),
         selected_class=get_selected_class(),
+        admin_client_id=get_admin_client_id(),
     )
 
 
@@ -149,12 +153,13 @@ def home():
 def admin_home():
     if not is_class_started():
         return redirect(url_for("main.home"))
-    from lobby import get_class_list, get_selected_class
+    from lobby import get_admin_client_id, get_class_list, get_selected_class
 
     return render_template(
         "home.html",
         classes=get_class_list(),
         selected_class=get_selected_class(),
+        admin_client_id=get_admin_client_id(),
     )
 
 
@@ -238,6 +243,12 @@ def delete_class(class_id):
     ).fetchone() is None:
         return {"ok": False, "message": "선택한 반을 찾을 수 없습니다."}, 404
     try:
+        db.execute(
+            "DELETE FROM response_answers WHERE run_id IN "
+            "(SELECT id FROM response_runs WHERE class_id = ?)",
+            (class_id,),
+        )
+        db.execute("DELETE FROM response_runs WHERE class_id = ?", (class_id,))
         db.execute("DELETE FROM questions WHERE class_id = ?", (class_id,))
         db.execute("DELETE FROM question_sessions WHERE class_id = ?", (class_id,))
         db.execute("DELETE FROM seating_seats WHERE class_id = ?", (class_id,))
@@ -290,10 +301,13 @@ def user_app(app_id):
         abort(404)
     template_context = {}
     if app_id == "resource_finder":
-        from resource_finder import CHOICES
+        from apps.classroom.resource_finder import CHOICES
 
         template_context["resource_choices"] = CHOICES
-    return render_template(f"apps/{app_id}_user.html", **template_context)
+    return render_template(
+        f"apps/{_app_template_dir(app_info['room_id'])}/{app_id}_user.html",
+        **template_context,
+    )
 
 
 @bp.route("/admin")
@@ -316,11 +330,11 @@ def app_page(app_id):
         "app": app_info,
     }
     if app_id == "resource_finder":
-        from resource_finder import CHOICES
+        from apps.classroom.resource_finder import CHOICES
 
         template_context["resource_choices"] = CHOICES
     return render_template(
-        f"apps/{app_id}_host.html",
+        f"apps/{_app_template_dir(app_info['room_id'])}/{app_id}_host.html",
         **template_context,
     )
 
@@ -365,7 +379,7 @@ def _drawing_host(app_info):
         (selected_theme_id,),
     ).fetchall()
     return render_template(
-        "apps/drawing_host.html",
+        "apps/game/drawing_host.html",
         themes=themes,
         selected_theme_id=selected_theme_id,
         selected_theme_name=selected_theme_name,
