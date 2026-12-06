@@ -89,6 +89,12 @@ ROOMS = {
                 "ready": True,
             },
             {
+                "id": "whackamole",
+                "name": "두더지 잡기",
+                "description": "호스트가 게임을 시작하고 참가자 화면과 동기화하는 두더지 잡기 게임입니다.",
+                "ready": True,
+            },
+            {
                 "id": "landgrab",
                 "name": "땅따먹기",
                 "description": "자원을 모아 인접한 땅을 구매하고 영토를 넓힙니다.",

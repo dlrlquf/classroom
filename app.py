@@ -20,6 +20,7 @@ from apps.game import events  # noqa: F401  (소켓 이벤트 핸들러 등록�
 from apps.game import landgrab  # noqa: F401  (소켓 이벤트 핸들러 등록용)
 from apps.game import landfliip  # noqa: F401  (소켓 이벤트 핸들러 등록용)
 from apps.game import mindgame  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.game import whackamole  # noqa: F401  (소켓 이벤트 핸들러 등록용)
 import lobby  # noqa: F401  (소켓 이벤트 핸들러 등록용)
 
 PORT = 5000

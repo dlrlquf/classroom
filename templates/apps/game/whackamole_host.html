@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+
+{% block title %}두더지 잡기{% endblock %}
+
+{% block host_content %}
+<h1>두더지 잡기</h1>
+<section class="admin-game">
+    <h2>게임 진행</h2>
+    <label for="whackamole-competition-mode">진행 방식</label>
+    <select id="whackamole-competition-mode">
+        <option value="tournament">토너먼트</option>
+        <option value="league" selected>리그</option>
+    </select>
+    <label for="whackamole-game-count">리그 게임 횟수</label>
+    <input id="whackamole-game-count" type="number" min="1" step="1" value="5">
+    <label for="whackamole-round-duration">라운드 시간</label>
+    <select id="whackamole-round-duration">
+        {% for seconds in range(10, 61, 10) %}
+        <option value="{{ seconds }}" {{ 'selected' if seconds == 30 }}>
+            {{ seconds }}초
+        </option>
+        {% endfor %}
+    </select>
+    <label for="whackamole-minimum-exposure">두더지 최소 노출 시간</label>
+    <select id="whackamole-minimum-exposure">
+        {% for seconds in [0.5, 1, 1.5, 2] %}
+        <option value="{{ seconds }}" {{ 'selected' if seconds == 1 }}>
+            {{ seconds }}초
+        </option>
+        {% endfor %}
+    </select>
+    <button type="button" id="whackamole-start" class="item-btn">게임 시작</button>
+    <button type="button" id="whackamole-stop" class="item-btn" disabled>게임 종료</button>
+    <p id="whackamole-status" role="status" aria-live="polite">
+        게임을 시작해 참가자 화면과 동기화하세요.
+    </p>
+</section>
+<section class="whackamole-situation">
+    <h2>대회 상황판</h2>
+    <section id="whackamole-league-board" hidden>
+        <h3>리그 순위</h3>
+        <div class="whackamole-table-wrap">
+            <table class="whackamole-standings">
+                <thead>
+                    <tr>
+                        <th scope="col">순위</th>
+                        <th scope="col">참가자</th>
+                        <th scope="col">점수</th>
+                        <th scope="col">승</th>
+                        <th scope="col">무</th>
+                        <th scope="col">패</th>
+                        <th scope="col">경기</th>
+                        <th scope="col">부전승</th>
+                    </tr>
+                </thead>
+                <tbody id="whackamole-standings"></tbody>
+            </table>
+        </div>
+        <h3>완료된 경기</h3>
+        <ol id="whackamole-league-history" class="whackamole-history"></ol>
+    </section>
+    <section id="whackamole-tournament-board" hidden>
+        <h3>토너먼트 대진표</h3>
+        <div id="whackamole-tournament-bracket" class="whackamole-bracket"></div>
+    </section>
+</section>
+<section>
+    <h2>현재 대진 및 경기 상태</h2>
+    <ul id="whackamole-rooms"></ul>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/apps/game/whackamole_host.js') }}"></script>
+{% endblock %}
