@@ -2,6 +2,7 @@ const modeSelect = document.querySelector('#landfliip-team-mode');
 const teamCountLabel = document.querySelector('#landfliip-team-count-label');
 const teamCountSelect = document.querySelector('#landfliip-team-count');
 const mapSizeSelect = document.querySelector('#landfliip-map-size');
+const durationSelect = document.querySelector('#landfliip-duration');
 const configureButton = document.querySelector('#landfliip-team-configure');
 const randomizeButton = document.querySelector('#landfliip-team-randomize');
 const startButton = document.querySelector('#landfliip-start');
@@ -31,9 +32,11 @@ function showResponse(response, fallback) {
 
 function emitAction(event, payload, fallback) {
     status.textContent = '처리 중입니다...';
-    socket.emit(event, payload, (response) => {
+    const acknowledge = (response) => {
         if (showResponse(response, fallback)) syncState();
-    });
+    };
+    if (payload === undefined) socket.emit(event, acknowledge);
+    else socket.emit(event, payload, acknowledge);
 }
 
 function colorsByTeam() {
@@ -179,9 +182,11 @@ function renderState(nextState, forceMapRefresh) {
     modeSelect.value = state.mode;
     teamCountSelect.value = String(Math.max(2, Math.min(8, state.team_count)));
     mapSizeSelect.value = state.map_size;
+    durationSelect.value = String(state.duration_minutes);
     modeSelect.disabled = !setup;
     teamCountSelect.disabled = !setup;
     mapSizeSelect.disabled = !setup;
+    durationSelect.disabled = !setup;
     teamCountLabel.hidden = state.mode === 'seating';
     seatingHelp.hidden = !(setup && state.mode === 'seating');
     configureButton.hidden = !setup;
@@ -243,7 +248,10 @@ randomizeButton.addEventListener('click', () => {
 startButton.addEventListener('click', () => {
     emitAction(
         'landfliip_start',
-        { map_size: mapSizeSelect.value },
+        {
+            map_size: mapSizeSelect.value,
+            duration_minutes: Number(durationSelect.value),
+        },
         '게임을 시작하지 못했습니다.'
     );
 });

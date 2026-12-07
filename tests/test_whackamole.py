@@ -276,6 +276,19 @@ class WhackamoleEventsTests(unittest.TestCase):
             sum(call.args[0] == "whackamole_started" for call in emit.call_args_list),
             4,
         )
+        self.assertEqual(result["minimum_mole_exposure_ms"], 300)
+
+    def test_start_rejects_minimum_mole_exposure_outside_tenths(self):
+        with patch.object(whackamole, "_is_host", return_value=True):
+            for value in (0.05, 0.25, 1.1):
+                with self.subTest(value=value):
+                    result = whackamole.on_whackamole_start({
+                        "round_duration_seconds": 10,
+                        "minimum_mole_exposure_seconds": value,
+                    })
+
+                    self.assertFalse(result["ok"])
+                    self.assertIn("0.1초부터 1초", result["message"])
 
     def test_host_pairs_online_users_and_assigns_odd_user_a_bye(self):
         sessions = [
@@ -352,7 +365,7 @@ class WhackamoleEventsTests(unittest.TestCase):
                 },
             }],
         )
-        self.assertEqual(started["minimum_mole_exposure_ms"], 1000)
+        self.assertEqual(started["minimum_mole_exposure_ms"], 300)
         self.assertEqual(started["unpaired"], [{
             "client_id": "three",
             "name": "Three",
@@ -633,7 +646,7 @@ class WhackamoleEventsTests(unittest.TestCase):
         self.assertEqual(result["state"]["last_swing"], "hit")
         self.assertTrue(result["state"]["mole_visible"])
         self.assertTrue(result["state"]["mole_stunned"])
-        self.assertEqual(scores["hammer"], 50_000)
+        self.assertEqual(scores["hammer"], 30_000)
         self.assertEqual(stunned_until["mole"], 6_000)
         self.assertFalse(blocked["ok"])
         self.assertEqual(blocked["stun_remaining_ms"], 1_000)

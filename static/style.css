@@ -1480,6 +1480,22 @@ section {
     padding: 16px;
 }
 
+.user-page.landfliip-team-background {
+    background-color: color-mix(
+        in srgb,
+        var(--landfliip-team-color) 50%,
+        var(--bg)
+    );
+}
+
+.user-page.landfliip-team-background main {
+    background-color: color-mix(
+        in srgb,
+        var(--landfliip-team-color) 50%,
+        var(--surface)
+    );
+}
+
 .user-page input,
 .user-page button,
 .user-page select {
@@ -1692,6 +1708,17 @@ section {
     border-left: 6px solid var(--team-color, var(--primary));
     border-radius: 8px;
     background: var(--primary-soft);
+}
+
+.landfliip-remaining-time {
+    margin: 12px 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--primary-soft);
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    text-align: center;
 }
 
 .landfliip-my-team h2,

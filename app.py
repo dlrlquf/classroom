@@ -10,18 +10,21 @@ from flask import Flask
 from database import init_app as init_database
 from extensions import socketio
 from routes import bp
-from apps.classroom import question  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.classroom import responses  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.classroom import resource_finder  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.classroom import seating  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.classroom import truefalse  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.game import crafting  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.game import events  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.game import landgrab  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.game import landfliip  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.game import mindgame  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-from apps.game import whackamole  # noqa: F401  (소켓 이벤트 핸들러 등록용)
-import lobby  # noqa: F401  (소켓 이벤트 핸들러 등록용)
+
+# noqa: F401  (소켓 이벤트 핸들러 등록용)
+from apps.classroom import question  
+from apps.classroom import responses
+from apps.classroom import resource_finder
+from apps.classroom import seating
+from apps.classroom import truefalse
+from apps.game import crafting
+from apps.game import events
+from apps.game import landgrab
+from apps.game import landfliip
+from apps.game import mindgame
+from apps.game import whackamole
+
+import lobby
 
 PORT = 5000
 

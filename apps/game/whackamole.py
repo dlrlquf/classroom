@@ -13,14 +13,14 @@ HOLE_COUNT = 10
 SCORE_UNITS_PER_POINT = 10_000
 MOLE_SCORE_UNITS_PER_MS = 10
 HAMMER_HIDDEN_SCORE_UNITS_PER_MS = 1
-HAMMER_HIT_SCORE_UNITS = 5 * SCORE_UNITS_PER_POINT
+HAMMER_HIT_SCORE_UNITS = 3 * SCORE_UNITS_PER_POINT
 
 _lock = threading.RLock()
 _phase = "waiting"
 _game_id = 0
 _current_round = 0
 _round_duration_seconds = 30
-_minimum_mole_exposure_ms = 1000
+_minimum_mole_exposure_ms = 300
 _game_completed = False
 _competition_mode = "league"
 _competition_game_count = 5
@@ -899,9 +899,9 @@ def on_whackamole_start(data=None):
         return {"ok": False, "message": "호스트만 게임을 시작할 수 있습니다."}
     duration = data.get("round_duration_seconds") if isinstance(data, dict) else None
     minimum_mole_exposure = (
-        data.get("minimum_mole_exposure_seconds", 1)
+        data.get("minimum_mole_exposure_seconds", 0.3)
         if isinstance(data, dict)
-        else 1
+        else 0.3
     )
     competition_mode = (
         data.get("competition_mode", "league")
@@ -926,11 +926,13 @@ def on_whackamole_start(data=None):
         }
     if (
         isinstance(minimum_mole_exposure, bool)
-        or minimum_mole_exposure not in (0.5, 1, 1.5, 2)
+        or minimum_mole_exposure not in tuple(
+            step / 10 for step in range(1, 11)
+        )
     ):
         return {
             "ok": False,
-            "message": "두더지 최소 노출 시간은 0.5초부터 2초까지 0.5초 단위로 설정해 주세요.",
+            "message": "두더지 최소 노출 시간은 0.1초부터 1초까지 0.1초 단위로 설정해 주세요.",
         }
     if competition_mode not in ("tournament", "league"):
         return {"ok": False, "message": "진행 방식을 선택해 주세요."}

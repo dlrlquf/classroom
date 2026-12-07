@@ -142,7 +142,7 @@ function renderWhackamoleState(state) {
     competitionMode.value = state.competition_mode || 'league';
     gameCount.value = String(state.competition_game_count || 5);
     minimumMoleExposure.value = String(
-        (state.minimum_mole_exposure_ms || 1000) / 1000
+        (state.minimum_mole_exposure_ms || 300) / 1000
     );
     renderLeagueBoard(state);
     renderTournamentBoard(state);

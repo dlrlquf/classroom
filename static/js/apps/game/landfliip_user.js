@@ -8,6 +8,7 @@ registerUserApp('landfliip', (root) => {
     const myTeamMembers = root.querySelector('#landfliip-my-team-members');
     const boardSection = root.querySelector('#landfliip-user-board-section');
     const boardStatus = root.querySelector('#landfliip-board-status');
+    const remainingTime = root.querySelector('#landfliip-remaining-time');
     const scoreboard = root.querySelector('#landfliip-user-scoreboard');
     const board = root.querySelector('#landfliip-user-board');
     const map = createLandfliipMapRenderer(board, claimTile);
@@ -16,10 +17,48 @@ registerUserApp('landfliip', (root) => {
     let renderedMapSize = null;
     let cooldownUntil = 0;
     let cooldownTimer = null;
+    let remainingTimer = null;
+    let remainingUntil = null;
     let lastActionMessage = '';
+    const tileNeighbors = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
 
     function colorsByTeam() {
         return new Map((state ? state.teams : []).map((team) => [team.id, team.color]));
+    }
+
+    function updateTeamBackground(team) {
+        if (!team || !team.color) {
+            document.body.classList.remove('landfliip-team-background');
+            document.body.style.removeProperty('--landfliip-team-color');
+            return;
+        }
+        document.body.style.setProperty('--landfliip-team-color', team.color);
+        document.body.classList.add('landfliip-team-background');
+    }
+
+    function renderRemainingTime() {
+        const remainingSeconds = Math.ceil(
+            Math.max(0, remainingUntil - Date.now()) / 1000
+        );
+        const minutes = Math.floor(remainingSeconds / 60);
+        const seconds = String(remainingSeconds % 60).padStart(2, '0');
+        remainingTime.textContent = `남은 시간 ${minutes}:${seconds}`;
+    }
+
+    function syncRemainingTime() {
+        if (state.phase !== 'running' || !Number.isFinite(state.remaining_ms)) {
+            if (remainingTimer) window.clearInterval(remainingTimer);
+            remainingTimer = null;
+            remainingUntil = null;
+            remainingTime.hidden = true;
+            return;
+        }
+        remainingUntil = Date.now() + state.remaining_ms;
+        remainingTime.hidden = false;
+        renderRemainingTime();
+        if (!remainingTimer) {
+            remainingTimer = window.setInterval(renderRemainingTime, 250);
+        }
     }
 
     function renderScoreboard() {
@@ -115,6 +154,8 @@ registerUserApp('landfliip', (root) => {
             return;
         }
         state = nextState;
+        updateTeamBackground(state.team);
+        syncRemainingTime();
         renderTeamChoice();
         renderMyTeam();
         renderBoard(forceMapRefresh);
@@ -160,8 +201,50 @@ registerUserApp('landfliip', (root) => {
     function claimTile(q, r) {
         if (!state || state.phase !== 'running' || !state.team) return;
         if (Date.now() < cooldownUntil) return;
+
+        const mapSize = window.LANDFLIIP_MAP_SIZES[state.map_size];
+        const axialQ = mapSize ? q - mapSize.radius : 0;
+        const axialR = mapSize ? r - mapSize.radius : 0;
+        if (
+            !mapSize
+            || Math.max(
+                Math.abs(axialQ),
+                Math.abs(axialR),
+                Math.abs(axialQ + axialR)
+            ) > mapSize.radius
+        ) {
+            lastActionMessage = '지도 밖의 타일입니다.';
+            boardStatus.textContent = lastActionMessage;
+            return;
+        }
+
+        const teamId = state.team.id;
+        const claimedTiles = new Map(
+            (state.claimed_tiles || []).map(([claimedQ, claimedR, claimedTeamId]) => [
+                `${claimedQ},${claimedR}`,
+                claimedTeamId,
+            ])
+        );
+        if (claimedTiles.get(`${q},${r}`) === teamId) {
+            lastActionMessage = '이미 우리 팀이 차지한 타일입니다.';
+            boardStatus.textContent = lastActionMessage;
+            return;
+        }
+        if (
+            state.has_selected_first_tile
+            && !tileNeighbors.some(([dq, dr]) => (
+                claimedTiles.get(`${q + dq},${r + dr}`) === teamId
+            ))
+        ) {
+            lastActionMessage = '우리 팀 타일과 인접한 곳만 선택할 수 있습니다.';
+            boardStatus.textContent = lastActionMessage;
+            return;
+        }
+
         cooldownUntil = Date.now() + 1000;
         lastActionMessage = '';
+        const hadSelectedFirstTile = state.has_selected_first_tile;
+        state.has_selected_first_tile = true;
         updateCooldown();
         if (!cooldownTimer) {
             cooldownTimer = window.setInterval(updateCooldown, 100);
@@ -172,6 +255,7 @@ registerUserApp('landfliip', (root) => {
                 if (Date.now() >= cooldownUntil) boardStatus.textContent = lastActionMessage;
                 return;
             }
+            state.has_selected_first_tile = hadSelectedFirstTile;
             lastActionMessage = response && response.message
                 ? response.message
                 : '타일을 차지하지 못했습니다.';
@@ -218,6 +302,8 @@ registerUserApp('landfliip', (root) => {
 
     return () => {
         scope.dispose();
+        updateTeamBackground(null);
         if (cooldownTimer) window.clearInterval(cooldownTimer);
+        if (remainingTimer) window.clearInterval(remainingTimer);
     };
 });
