@@ -1,4 +1,4 @@
-﻿import re
+import re
 import secrets
 import threading
 from urllib.parse import urlsplit
@@ -101,7 +101,7 @@ ROOMS = {
                 "ready": True,
             },
             {
-                "id": "landfliip",
+                "id": "landflip",
                 "name": "땅따먹기2",
                 "description": "팀을 구성해 인접한 타일을 차지하며 영토를 넓힙니다.",
                 "ready": True,
@@ -501,11 +501,11 @@ def on_disconnect(sid):
     if changed:
         _broadcast_participants()
         from apps.classroom import truefalse
-        from apps.game import crafting, landfliip
+        from apps.game import crafting, landflip
 
         truefalse.broadcast_state()
         crafting.broadcast_state()
-        landfliip.broadcast_team_state()
+        landflip.broadcast_team_state()
 
 
 @socketio.on("participants_sync")
@@ -568,11 +568,11 @@ def on_participant_kick(data=None):
     socketio.server.disconnect(sid)
     _broadcast_participants()
     from apps.classroom import truefalse
-    from apps.game import crafting, landfliip
+    from apps.game import crafting, landflip
 
     truefalse.broadcast_state()
     crafting.broadcast_state()
-    landfliip.broadcast_team_state()
+    landflip.broadcast_team_state()
     return {"ok": True}
 
 
@@ -612,11 +612,11 @@ def on_participant_change_name(data=None):
     events.rename_player(request.sid, name)
     _broadcast_participants()
     from apps.classroom import resource_finder, truefalse
-    from apps.game import crafting, landfliip, landgrab
+    from apps.game import crafting, landflip, landgrab
 
     truefalse.broadcast_state()
     crafting.rename_participant(client_id, name)
-    landfliip.broadcast_team_state()
+    landflip.broadcast_team_state()
     resource_finder.rename_participant(client_id, name)
     landgrab.rename_player(client_id, name)
     return {"ok": True, "name": name, "previous_name": old_name}
@@ -679,11 +679,11 @@ def on_user_join(data=None):
     if admin_token is not None:
         socketio.emit("admin_granted", {"token": admin_token}, to=request.sid)
     from apps.classroom import truefalse
-    from apps.game import crafting, landfliip
+    from apps.game import crafting, landflip
 
     truefalse.broadcast_state()
     crafting.broadcast_state()
-    landfliip.broadcast_team_state()
+    landflip.broadcast_team_state()
     return {
         "ok": True,
         "app": active_app,
@@ -804,8 +804,8 @@ def on_lobby_stop_class(data=None):
     if not is_class_started():
         return {"ok": True, "class_started": False}
     stop_class(skip_sid=request.sid)
-    from apps.game import landfliip
+    from apps.game import landflip
 
-    landfliip.reset_for_class_end()
+    landflip.reset_for_class_end()
     set_active_app(None)
     return {"ok": True, "class_started": False}

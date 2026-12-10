@@ -442,6 +442,7 @@ registerUserApp('whackamole', (root) => {
         renderScores(currentState);
         phase = state.phase;
         role = state.role || null;
+        canvas.hidden = phase !== 'playing';
         roundDurationSeconds = state.round_duration_seconds
             || roundDurationSeconds;
         if (Number.isFinite(state.round_remaining_ms)) {
@@ -508,6 +509,16 @@ registerUserApp('whackamole', (root) => {
             setStatus('토너먼트에서 탈락했습니다.');
         } else if (state.phase === 'playing' && state.waiting_for_partner) {
             setStatus('짝을 기다리는 중');
+        } else if (state.phase === 'starting' && role === 'mole') {
+            setStatus('다음 라운드 준비 중 · 당신은 두더지입니다.');
+        } else if (state.phase === 'starting' && role === 'hammer') {
+            setStatus('다음 라운드 준비 중 · 당신은 망치입니다.');
+        } else if (state.phase === 'starting' && state.bye) {
+            setStatus('다음 라운드 준비 중 · 이번 대진은 부전승입니다.');
+        } else if (state.phase === 'starting' && state.eliminated) {
+            setStatus('토너먼트에서 탈락했습니다.');
+        } else if (state.phase === 'starting') {
+            setStatus('다음 라운드를 준비하고 있습니다.');
         } else if (state.phase === 'playing') {
             setStatus('게임 진행 중');
         } else if (state.phase === 'ended') {
@@ -526,12 +537,13 @@ registerUserApp('whackamole', (root) => {
     canvas.addEventListener('pointercancel', onPointerUp);
     canvas.addEventListener('lostpointercapture', onPointerUp);
 
-    const handleRoundStart = (state) => {
+    const handleGameStart = (state) => {
         renderState(state);
         if (state.role) showRoleAnnouncement(state.role);
     };
-    scope.on('whackamole_started', handleRoundStart);
-    scope.on('whackamole_round_started', handleRoundStart);
+    scope.on('whackamole_started', handleGameStart);
+    scope.on('whackamole_role_announcement', renderState);
+    scope.on('whackamole_round_started', renderState);
     scope.on('whackamole_ended', (data) => {
         renderState({ ...currentState, ...data, phase: 'ended' });
     });

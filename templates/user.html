@@ -72,7 +72,11 @@
         whackamole: {{ url_for('static', filename='js/apps/game/whackamole_user.js', v='3') | tojson }},
         crafting: {{ url_for('static', filename='js/apps/game/crafting_user.js') | tojson }},
         landgrab: {{ url_for('landgrab.static', filename='js/landgrab_user.js') | tojson }},
-        landfliip: {{ url_for('static', filename='js/apps/game/landfliip_user.js') | tojson }}
+<<<<<<< HEAD
+        landflip: {{ url_for('static', filename='js/apps/game/landflip_user.js') | tojson }}
+=======
+        landfliip: {{ url_for('static', filename='js/apps/game/landfliip_user.js', v='5') | tojson }}
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde
     };
 </script>
 <script>
@@ -114,7 +118,11 @@
     })();
 </script>
 <script src="{{ url_for('landgrab.static', filename='js/landgrab_map.js') }}"></script>
-<script src="{{ url_for('static', filename='js/apps/game/landfliip_map.js') }}"></script>
+<<<<<<< HEAD
+<script src="{{ url_for('static', filename='js/apps/game/landflip_map.js') }}"></script>
+=======
+<script src="{{ url_for('static', filename='js/apps/game/landfliip_map.js', v='2') }}"></script>
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde
 <script src="{{ url_for('static', filename='js/user.js', v='7') }}"
     onerror="document.documentElement.dataset.userScriptFailed = 'true'"></script>
 {% endblock %}

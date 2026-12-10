@@ -43,10 +43,8 @@ class AnswerSubmissionTests(unittest.TestCase):
         emit.assert_called_once()
         self.assertEqual(emit.call_args.args[0], "game_state")
         state = emit.call_args.args[1]
-        self.assertEqual(state["round"]["solved_count"], 1)
-        player = next(player for player in state["players"] if player["nickname"] == "Player")
-        self.assertTrue(player["solved"])
-        self.assertNotIn("score", player)
+        self.assertNotIn("solved_count", state["round"])
+        self.assertNotIn("players", state)
 
     def test_player_scores_are_sent_only_in_host_game_state(self):
         state = patch.multiple(
@@ -80,8 +78,10 @@ class AnswerSubmissionTests(unittest.TestCase):
             for call in emit.call_args_list
             if call.args[0] == "host_game_state"
         )
-        self.assertNotIn("score", public_state["players"][0])
+        self.assertNotIn("players", public_state)
+        self.assertNotIn("solved_count", public_state["round"])
         self.assertEqual(host_state["players"][0]["score"], 2)
+        self.assertEqual(host_state["round"]["solved_count"], 0)
         self.assertEqual(
             next(
                 call.kwargs["to"]
@@ -200,7 +200,7 @@ class RoundAnswerDeliveryTests(unittest.TestCase):
             patch.multiple(
                 events,
                 _round={"id": 1},
-                _host_sids=set(),
+                _host_sids={"host"},
             ),
             patch("apps.game.events._game_state_locked", return_value={}),
             patch("apps.game.events.socketio.emit") as emit,
@@ -212,10 +212,68 @@ class RoundAnswerDeliveryTests(unittest.TestCase):
             call for call in emit.call_args_list if call.args[0] == "round_started"
         )
         self.assertEqual(round_event.args[1]["answer"], "apple")
+        self.assertNotIn("drawer_name", round_event.args[1])
         self.assertNotIn(
             "drawer_word",
             [call.args[0] for call in emit.call_args_list],
         )
+        host_round_event = next(
+            call
+            for call in emit.call_args_list
+            if call.args[0] == "host_round_started"
+        )
+        self.assertEqual(host_round_event.args[1]["drawer_name"], "Drawer")
+        self.assertEqual(host_round_event.kwargs["to"], "host")
+
+    def test_next_drawer_is_notified_at_round_end(self):
+        state = patch.multiple(
+            events,
+            _phase="playing",
+            _players={
+                "drawer": {"nickname": "Drawer"},
+                "next": {"nickname": "Next"},
+            },
+            _participants={"drawer": "Drawer", "next": "Next"},
+            _scores={"drawer": 0, "next": 0},
+            _answer_times={"drawer": [], "next": []},
+            _round={
+                "id": 1,
+                "number": 1,
+                "drawer_sid": "drawer",
+                "started_monotonic": 10,
+                "word": "apple",
+                "solved": set(),
+            },
+            _round_results=[],
+            _round_index=0,
+            _round_number=1,
+            _round_duration=60,
+            _order=["drawer", "next"],
+            _word_list=["apple", "pear"],
+            _used_words={"apple"},
+            _theme_name="기본",
+            _strokes=[],
+            _host_sids=set(),
+        )
+        state.start()
+        self.addCleanup(state.stop)
+
+        with (
+            patch("apps.game.events.time.monotonic", return_value=12),
+            patch("apps.game.events.time.time", return_value=12),
+            patch("apps.game.events.random.choice", return_value="pear"),
+            patch("apps.game.events.socketio.emit") as emit,
+            patch("apps.game.events.socketio.start_background_task"),
+        ):
+            result = events._finish_round()
+
+        self.assertTrue(result)
+        emit.assert_any_call("your_turn_to_draw", {}, to="next")
+        round_finished = next(
+            call for call in emit.call_args_list if call.args[0] == "round_finished"
+        )
+        self.assertNotIn("drawer_name", round_finished.args[1])
+        self.assertNotIn("solved", round_finished.args[1])
 
 
 class DrawingRoutingTests(unittest.TestCase):
@@ -308,6 +366,7 @@ class GameSyncTests(unittest.TestCase):
         emit.assert_called_once()
         self.assertEqual(emit.call_args.args[0], "game_state")
         self.assertEqual(emit.call_args.kwargs["to"], "player")
+        self.assertNotIn("players", emit.call_args.args[1])
         self.assertTrue(emit.call_args.args[1]["self_solved"])
 
 

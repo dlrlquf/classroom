@@ -1,0 +1,109 @@
+{% extends 'base.html' %}
+
+{% block title %}땅따먹기2{% endblock %}
+
+{% block host_content %}
+<h1>땅따먹기2</h1>
+<section class="admin-game">
+    <h2>팀 설정</h2>
+    <div class="landflip-controls">
+        <label for="landflip-team-mode">
+            팀 분배 방식
+            <select id="landflip-team-mode">
+                <option value="seating">자리 기반 분배</option>
+                <option value="random" selected>무작위 분배</option>
+                <option value="participant">참가자 선택</option>
+            </select>
+        </label>
+        <label id="landflip-team-count-label" for="landflip-team-count">
+            팀 수
+            <select id="landflip-team-count">
+                {% for count in range(2, 9) %}
+                <option value="{{ count }}" {{ 'selected' if count == 4 }}>{{ count }}팀</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label for="landflip-map-size">
+            지도 크기
+<<<<<<< HEAD:templates/apps/game/landflip_host.html
+            <select id="landflip-map-size">
+                <option value="small">작음 (20 × 14)</option>
+                <option value="medium" selected>보통 (28 × 20)</option>
+                <option value="large">큼 (36 × 26)</option>
+=======
+            <select id="landfliip-map-size">
+                <option value="small">작음 (반경 9)</option>
+                <option value="medium" selected>보통 (반경 13)</option>
+                <option value="large">큼 (반경 17)</option>
+            </select>
+        </label>
+        <label for="landfliip-duration">
+            진행 시간
+            <select id="landfliip-duration">
+                <option value="1">1분</option>
+                <option value="2">2분</option>
+                <option value="3">3분</option>
+                <option value="4">4분</option>
+                <option value="5" selected>5분</option>
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:templates/apps/game/landfliip_host.html
+            </select>
+        </label>
+        <label for="landflip-round-duration">
+            게임 시간
+            <select id="landflip-round-duration">
+                <option value="30">30초</option>
+                <option value="60" selected>1분</option>
+                <option value="120">2분</option>
+                <option value="180">3분</option>
+                <option value="300">5분</option>
+            </select>
+        </label>
+        <button type="button" id="landflip-team-configure" class="item-btn" disabled>
+            팀 설정 적용
+        </button>
+        <button type="button" id="landflip-team-randomize" class="item-btn" hidden>
+            다시 무작위 배정
+        </button>
+        <button type="button" id="landflip-start" class="item-btn" disabled>
+            게임 시작
+        </button>
+        <button type="button" id="landflip-end" class="item-btn" hidden>
+            게임 종료
+        </button>
+        <button type="button" id="landflip-reset" class="item-btn" hidden>
+            팀 설정으로 돌아가기
+        </button>
+    </div>
+    <p id="landflip-host-status" role="status" aria-live="polite">
+        팀 분배 방식을 선택하고 팀 설정을 적용해 주세요.
+    </p>
+    <p id="landflip-seating-help" hidden>
+        저장된 자리 배치에서 2 × 2 블록에 있는 3~4명을 한 팀으로 묶습니다.
+        1~2명만 있는 블록과 자리에 없는 참가자는 호스트가 팀에 배정해 주세요.
+    </p>
+</section>
+
+<section>
+    <h2>팀 현황</h2>
+    <div id="landflip-host-teams" class="landflip-teams"></div>
+</section>
+
+<section id="landflip-board-section" hidden>
+    <h2>지도</h2>
+    <p id="landflip-round-timer" role="timer" aria-live="off"></p>
+    <p>각 참가자는 첫 타일을 자유롭게 선택할 수 있습니다. 그 다음부터는 자기 팀 타일과
+        인접한 타일만 선택할 수 있습니다. 타일을 선택한 뒤 1초 동안은 다시 선택할 수 없습니다.</p>
+    <ul id="landflip-scoreboard" class="landflip-scoreboard"></ul>
+    <div id="landflip-host-board" class="landflip-board" aria-label="땅따먹기2 지도"></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<<<<<<< HEAD:templates/apps/game/landflip_host.html
+<script src="{{ url_for('static', filename='js/apps/game/landflip_map.js') }}"></script>
+<script src="{{ url_for('static', filename='js/apps/game/landflip_host.js') }}"></script>
+=======
+<script src="{{ url_for('static', filename='js/apps/game/landfliip_map.js', v='2') }}"></script>
+<script src="{{ url_for('static', filename='js/apps/game/landfliip_host.js', v='2') }}"></script>
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:templates/apps/game/landfliip_host.html
+{% endblock %}

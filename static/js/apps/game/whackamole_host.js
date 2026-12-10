@@ -142,7 +142,7 @@ function renderWhackamoleState(state) {
     competitionMode.value = state.competition_mode || 'league';
     gameCount.value = String(state.competition_game_count || 5);
     minimumMoleExposure.value = String(
-        (state.minimum_mole_exposure_ms || 1000) / 1000
+        (state.minimum_mole_exposure_ms || 300) / 1000
     );
     renderLeagueBoard(state);
     renderTournamentBoard(state);
@@ -176,7 +176,7 @@ function renderWhackamoleState(state) {
         roomsList.appendChild(item);
     });
 
-    const playing = state.phase === 'playing';
+    const playing = state.phase === 'playing' || state.phase === 'starting';
     startButton.disabled = playing;
     stopButton.disabled = !playing;
     roundDuration.disabled = playing;
@@ -184,15 +184,19 @@ function renderWhackamoleState(state) {
     competitionMode.disabled = playing;
     gameCount.disabled = playing || competitionMode.value === 'tournament';
     startButton.textContent = state.phase === 'ended' ? '다시 시작' : '게임 시작';
-    status.textContent = playing
-        ? (state.competition_mode === 'tournament'
+    if (state.phase === 'starting') {
+        status.textContent = '다음 라운드 역할 안내 중입니다.';
+    } else if (state.phase === 'playing') {
+        status.textContent = (state.competition_mode === 'tournament'
             ? `${state.tournament_round_number}/${state.tournament_total_rounds}대회전 · `
             : `${state.competition_game_number}/${state.competition_game_count}게임 · `)
             + `${state.round_number}/${state.total_rounds}라운드 진행 중 · `
-            + `라운드당 ${state.round_duration_seconds}초`
-        : state.phase === 'ended'
-            ? `게임 종료 · 최종 승자: ${state.winner || '없음'}`
-            : '게임을 시작해 참가자 화면과 동기화하세요.';
+            + `라운드당 ${state.round_duration_seconds}초`;
+    } else if (state.phase === 'ended') {
+        status.textContent = `게임 종료 · 최종 승자: ${state.winner || '없음'}`;
+    } else {
+        status.textContent = '게임을 시작해 참가자 화면과 동기화하세요.';
+    }
 }
 
 socket.on('connect', () => {

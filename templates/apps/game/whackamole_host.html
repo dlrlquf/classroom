@@ -23,9 +23,10 @@
     </select>
     <label for="whackamole-minimum-exposure">두더지 최소 노출 시간</label>
     <select id="whackamole-minimum-exposure">
-        {% for seconds in [0.5, 1, 1.5, 2] %}
-        <option value="{{ seconds }}" {{ 'selected' if seconds == 1 }}>
-            {{ seconds }}초
+        {% for milliseconds in range(100, 1001, 100) %}
+        <option value="{{ milliseconds / 1000 }}"
+                {{ 'selected' if milliseconds == 300 }}>
+            {{ milliseconds / 1000 }}초
         </option>
         {% endfor %}
     </select>

@@ -10,16 +10,17 @@ from extensions import socketio
 import lobby
 
 
-HOST_ROOM = "landfliip_hosts"
-GAME_ROOM = "landfliip"
-USER_ROOM_PREFIX = "landfliip_user_"
+HOST_ROOM = "landflip_hosts"
+GAME_ROOM = "landflip"
+USER_ROOM_PREFIX = "landflip_user_"
 MAX_TEAMS = 32
-TEAM_CHOICE_LIMIT = 4
 ACTION_COOLDOWN = 1.0
+DURATION_OPTIONS = (1, 2, 3, 4, 5)
+DEFAULT_DURATION_MINUTES = 5
 MAP_SIZES = {
-    "small": (20, 14),
-    "medium": (28, 20),
-    "large": (36, 26),
+    "small": 9,
+    "medium": 13,
+    "large": 17,
 }
 NEIGHBORS = ((1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1), (1, -1))
 TEAM_COLORS = (
@@ -39,6 +40,14 @@ _mode = "random"
 _phase = "setup"
 _configured = False
 _map_size = "medium"
+<<<<<<< HEAD:apps/game/landflip.py
+_round_duration_seconds = 60
+_ends_at = None
+_round_id = 0
+=======
+_game_duration_minutes = DEFAULT_DURATION_MINUTES
+_game_ends_at = None
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
 _tile_owners = {}
 _first_selections = set()
 _last_action_at = {}
@@ -80,7 +89,13 @@ def _team_state_locked():
         "unassigned": state["unassigned"],
         "participants": state["participants"],
         "map_size": _map_size,
+<<<<<<< HEAD:apps/game/landflip.py
+        "round_duration_seconds": _round_duration_seconds,
+        "ends_at": _ends_at,
+=======
+        "duration_minutes": _game_duration_minutes,
         "max_team_size": TEAM_CHOICE_LIMIT if _mode == "participant" else None,
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     }
 
 
@@ -92,6 +107,8 @@ def _public_team_state_locked():
         "configured": state["configured"],
         "team_count": state["team_count"],
         "map_size": state["map_size"],
+        "round_duration_seconds": state["round_duration_seconds"],
+        "ends_at": state["ends_at"],
         "teams": [
             {
                 "id": team["id"],
@@ -103,7 +120,6 @@ def _public_team_state_locked():
             for team in state["teams"]
         ],
         "unassigned_count": len(state["unassigned"]),
-        "max_team_size": state["max_team_size"],
     }
 
 
@@ -114,6 +130,12 @@ def _claimed_tiles_locked():
             _tile_owners.items(), key=lambda item: (item[0][1], item[0][0])
         )
     ]
+
+
+def _remaining_time_ms_locked():
+    if _phase != "running" or _game_ends_at is None:
+        return None
+    return max(0, int((_game_ends_at - time.monotonic()) * 1000))
 
 
 def _participant_state_locked(client_id):
@@ -130,9 +152,16 @@ def _participant_state_locked(client_id):
         "configured": _configured,
         "team_count": state["team_count"],
         "team": state["team"],
+        "has_selected_first_tile": client_id in _first_selections,
         "teams": state["teams"],
         "map_size": _map_size,
+<<<<<<< HEAD:apps/game/landflip.py
+        "round_duration_seconds": _round_duration_seconds,
+        "ends_at": _ends_at,
+=======
+        "remaining_ms": _remaining_time_ms_locked(),
         "max_team_size": TEAM_CHOICE_LIMIT if _mode == "participant" else None,
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
         "claimed_tiles": _claimed_tiles_locked(),
     }
 
@@ -146,8 +175,9 @@ def _host_state_locked():
 
 def _reset_for_class_locked(class_id):
     global _teams, _mode, _phase, _configured, _map_size
+    global _round_duration_seconds, _ends_at, _round_id
     global _tile_owners, _first_selections, _last_action_at, _roster
-    global _game_class_id
+    global _game_duration_minutes, _game_ends_at, _game_class_id
 
     if _game_class_id == class_id:
         return
@@ -156,6 +186,14 @@ def _reset_for_class_locked(class_id):
     _phase = "setup"
     _configured = False
     _map_size = "medium"
+<<<<<<< HEAD:apps/game/landflip.py
+    _round_duration_seconds = 60
+    _ends_at = None
+    _round_id += 1
+=======
+    _game_duration_minutes = DEFAULT_DURATION_MINUTES
+    _game_ends_at = None
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     _tile_owners = {}
     _first_selections = set()
     _last_action_at = {}
@@ -234,18 +272,46 @@ def broadcast_team_state():
             for client_id, _, _ in sessions
             if client_id in _teams.participants
         ]
+<<<<<<< HEAD:apps/game/landflip.py
+    socketio.emit("landflip_team_state", public_state, to=GAME_ROOM)
+    socketio.emit("landflip_host_state", host_state, to=HOST_ROOM)
+=======
     socketio.emit("landfliip_team_state", public_state, to=GAME_ROOM)
-    socketio.emit("landfliip_host_state", host_state, to=HOST_ROOM)
+    socketio.emit("landfliip_host_state", {"ok": True, **host_state}, to=HOST_ROOM)
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     for client_id, state in participant_states:
         socketio.emit(
-            "landfliip_user_state",
+            "landflip_user_state",
             state,
             to=USER_ROOM_PREFIX + client_id,
         )
 
 
+<<<<<<< HEAD:apps/game/landflip.py
+@socketio.on("landflip_sync")
+def on_landflip_sync():
+=======
+def _finish_game_after(deadline):
+    global _phase, _game_ends_at
+
+    socketio.sleep(max(0, deadline - time.monotonic()))
+    with _lock:
+        if _phase != "running" or _game_ends_at != deadline:
+            return
+        _phase = "finished"
+        _game_ends_at = None
+        game_state = {
+            "phase": _phase,
+            "map_size": _map_size,
+            "remaining_ms": 0,
+        }
+    broadcast_team_state()
+    socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
+
+
 @socketio.on("landfliip_sync")
 def on_landfliip_sync():
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     if _is_host():
         class_id = lobby.get_selected_class_id()
         if class_id is None:
@@ -278,8 +344,8 @@ def on_landfliip_sync():
         return {"ok": True, **_participant_state_locked(client_id)}
 
 
-@socketio.on("landfliip_team_configure")
-def on_landfliip_team_configure(data=None):
+@socketio.on("landflip_team_configure")
+def on_landflip_team_configure(data=None):
     global _mode, _configured, _game_class_id
 
     if not _is_host():
@@ -337,8 +403,13 @@ def on_landfliip_team_configure(data=None):
     return {"ok": True}
 
 
+<<<<<<< HEAD:apps/game/landflip.py
+@socketio.on("landflip_team_randomize")
+def on_landflip_team_randomize():
+=======
 @socketio.on("landfliip_team_randomize")
-def on_landfliip_team_randomize():
+def on_landfliip_team_randomize(data=None):
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     if not _is_host():
         return {"ok": False, "message": "호스트만 참가자를 다시 배정할 수 있습니다."}
     class_id = lobby.get_selected_class_id()
@@ -355,8 +426,8 @@ def on_landfliip_team_randomize():
     return {"ok": True}
 
 
-@socketio.on("landfliip_team_assign")
-def on_landfliip_team_assign(data=None):
+@socketio.on("landflip_team_assign")
+def on_landflip_team_assign(data=None):
     if not _is_host():
         return {"ok": False, "message": "호스트만 자리 기반 팀 배정을 변경할 수 있습니다."}
     if not isinstance(data, dict):
@@ -378,8 +449,8 @@ def on_landfliip_team_assign(data=None):
     return {"ok": True}
 
 
-@socketio.on("landfliip_team_choose")
-def on_landfliip_team_choose(data=None):
+@socketio.on("landflip_team_choose")
+def on_landflip_team_choose(data=None):
     client_id, user = lobby.get_user_by_sid(request.sid)
     if client_id is None:
         return {"ok": False, "message": "먼저 접속해 주세요."}
@@ -392,19 +463,7 @@ def on_landfliip_team_choose(data=None):
         if user["class_id"] != _game_class_id:
             return {"ok": False, "message": "현재 반의 게임에 참가할 수 없습니다."}
         _teams.set_participants(_session_participants(sessions))
-        team_id = data.get("team_id")
-        if (
-            isinstance(team_id, int)
-            and not isinstance(team_id, bool)
-            and _teams.assignments.get(client_id) != team_id
-            and sum(assigned == team_id for assigned in _teams.assignments.values())
-            >= TEAM_CHOICE_LIMIT
-        ):
-            return {
-                "ok": False,
-                "message": f"팀은 최대 {TEAM_CHOICE_LIMIT}명까지 선택할 수 있습니다.",
-            }
-        ok, message = _teams.choose_team(client_id, team_id)
+        ok, message = _teams.choose_team(client_id, data.get("team_id"))
         if not ok:
             return {"ok": False, "message": message}
         user_state = _participant_state_locked(client_id)
@@ -412,15 +471,40 @@ def on_landfliip_team_choose(data=None):
     return {"ok": True, **user_state}
 
 
-@socketio.on("landfliip_start")
-def on_landfliip_start(data=None):
+@socketio.on("landflip_start")
+def on_landflip_start(data=None):
     global _phase, _map_size, _tile_owners, _first_selections
-    global _last_action_at, _roster
+<<<<<<< HEAD:apps/game/landflip.py
+    global _last_action_at, _roster, _round_duration_seconds, _ends_at
+    global _round_id
+=======
+    global _last_action_at, _roster, _game_duration_minutes, _game_ends_at
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
 
     if not _is_host():
         return {"ok": False, "message": "호스트만 게임을 시작할 수 있습니다."}
     if not isinstance(data, dict) or data.get("map_size") not in MAP_SIZES:
         return {"ok": False, "message": "지도 크기를 선택해 주세요."}
+<<<<<<< HEAD:apps/game/landflip.py
+    duration = data.get("round_duration_seconds")
+    if (
+        isinstance(duration, bool)
+        or not isinstance(duration, int)
+        or not 15 <= duration <= 300
+    ):
+        return {
+            "ok": False,
+            "message": "게임 시간은 15초에서 300초 사이로 설정해 주세요.",
+        }
+=======
+    duration_minutes = data.get("duration_minutes")
+    if (
+        isinstance(duration_minutes, bool)
+        or not isinstance(duration_minutes, int)
+        or duration_minutes not in DURATION_OPTIONS
+    ):
+        return {"ok": False, "message": "게임 진행 시간을 선택해 주세요."}
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     class_id = lobby.get_selected_class_id()
     if class_id is None:
         return {"ok": False, "message": "먼저 반을 선택해 주세요."}
@@ -448,18 +532,40 @@ def on_landfliip_start(data=None):
             for member in team["members"]
         }
         _map_size = data["map_size"]
+        _game_duration_minutes = duration_minutes
+        _game_ends_at = time.monotonic() + duration_minutes * 60
+        game_ends_at = _game_ends_at
         _tile_owners = {}
         _first_selections = set()
         _last_action_at = {}
         _phase = "running"
-        game_state = {"phase": _phase, "map_size": _map_size}
+<<<<<<< HEAD:apps/game/landflip.py
+        _round_duration_seconds = duration
+        _ends_at = int(time.time() * 1000) + duration * 1000
+        _round_id += 1
+        round_id = _round_id
+        game_state = {
+            "phase": _phase,
+            "map_size": _map_size,
+            "round_duration_seconds": _round_duration_seconds,
+            "ends_at": _ends_at,
+        }
+=======
+        game_state = {
+            "phase": _phase,
+            "map_size": _map_size,
+            "remaining_ms": _remaining_time_ms_locked(),
+        }
+    socketio.start_background_task(_finish_game_after, game_ends_at)
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     broadcast_team_state()
-    socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
+    socketio.emit("landflip_game_state", game_state, to=GAME_ROOM)
+    socketio.start_background_task(_run_round_timer, round_id, duration)
     return {"ok": True}
 
 
-@socketio.on("landfliip_tile_claim")
-def on_landfliip_tile_claim(data=None):
+@socketio.on("landflip_tile_claim")
+def on_landflip_tile_claim(data=None):
     if not isinstance(data, dict):
         return {"ok": False, "message": "타일 정보가 올바르지 않습니다."}
     q, r = data.get("q"), data.get("r")
@@ -482,8 +588,10 @@ def on_landfliip_tile_claim(data=None):
         player = _roster.get(client_id)
         if player is None:
             return {"ok": False, "message": "게임 시작 후에는 참가할 수 없습니다."}
-        columns, rows = MAP_SIZES[_map_size]
-        if not 0 <= q < columns or not 0 <= r < rows:
+        radius = MAP_SIZES[_map_size]
+        axial_q = q - radius
+        axial_r = r - radius
+        if max(abs(axial_q), abs(axial_r), abs(axial_q + axial_r)) > radius:
             return {"ok": False, "message": "지도 밖의 타일입니다."}
         last_action = _last_action_at.get(client_id)
         if last_action is not None and now - last_action < ACTION_COOLDOWN:
@@ -510,47 +618,101 @@ def on_landfliip_tile_claim(data=None):
         _tile_owners[(q, r)] = team_id
         _first_selections.add(client_id)
     change = {"q": q, "r": r, "team_id": team_id}
-    socketio.emit("landfliip_tile_changed", change, to=GAME_ROOM)
+    socketio.emit("landflip_tile_changed", change, to=GAME_ROOM)
     return {"ok": True, **change, "retry_after_ms": int(ACTION_COOLDOWN * 1000)}
 
 
-@socketio.on("landfliip_end")
-def on_landfliip_end():
+<<<<<<< HEAD:apps/game/landflip.py
+def _finish_round(round_id):
     global _phase
+=======
+@socketio.on("landfliip_end")
+def on_landfliip_end(data=None):
+    global _phase, _game_ends_at
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
 
+    with _lock:
+        if _phase != "running" or round_id != _round_id:
+            return False
+        _phase = "finished"
+        game_state = {
+            "phase": _phase,
+            "map_size": _map_size,
+            "round_duration_seconds": _round_duration_seconds,
+            "ends_at": _ends_at,
+        }
+    socketio.emit("landflip_game_state", game_state, to=GAME_ROOM)
+    return True
+
+
+def _run_round_timer(round_id, duration):
+    socketio.sleep(duration)
+    _finish_round(round_id)
+
+
+@socketio.on("landflip_end")
+def on_landflip_end():
     if not _is_host():
         return {"ok": False, "message": "호스트만 게임을 종료할 수 있습니다."}
     with _lock:
+<<<<<<< HEAD:apps/game/landflip.py
+        round_id = _round_id
+    if not _finish_round(round_id):
+        return {"ok": False, "message": "진행 중인 게임이 없습니다."}
+    return {"ok": True}
+
+
+@socketio.on("landflip_reset")
+def on_landflip_reset():
+    global _phase, _tile_owners, _first_selections, _last_action_at, _roster
+    global _ends_at, _round_id
+=======
         if _phase != "running":
             return {"ok": False, "message": "진행 중인 게임이 없습니다."}
         _phase = "finished"
-        game_state = {"phase": _phase, "map_size": _map_size}
+        _game_ends_at = None
+        game_state = {"phase": _phase, "map_size": _map_size, "remaining_ms": 0}
     socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
     return {"ok": True}
 
 
 @socketio.on("landfliip_reset")
-def on_landfliip_reset():
+def on_landfliip_reset(data=None):
     global _phase, _tile_owners, _first_selections, _last_action_at, _roster
+    global _game_ends_at
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
 
     if not _is_host():
         return {"ok": False, "message": "호스트만 게임을 초기화할 수 있습니다."}
     with _lock:
         _phase = "setup"
+        _game_ends_at = None
         _tile_owners = {}
         _first_selections = set()
         _last_action_at = {}
         _roster = {}
-        game_state = {"phase": _phase, "map_size": _map_size}
+<<<<<<< HEAD:apps/game/landflip.py
+        _ends_at = None
+        _round_id += 1
+        game_state = {
+            "phase": _phase,
+            "map_size": _map_size,
+            "round_duration_seconds": _round_duration_seconds,
+            "ends_at": _ends_at,
+        }
+=======
+        game_state = {"phase": _phase, "map_size": _map_size, "remaining_ms": None}
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
     broadcast_team_state()
-    socketio.emit("landfliip_game_state", game_state, to=GAME_ROOM)
+    socketio.emit("landflip_game_state", game_state, to=GAME_ROOM)
     return {"ok": True}
 
 
 def reset_for_class_end():
     global _teams, _mode, _phase, _configured, _map_size
+    global _round_duration_seconds, _ends_at, _round_id
     global _tile_owners, _first_selections, _last_action_at, _roster
-    global _game_class_id
+    global _game_duration_minutes, _game_ends_at, _game_class_id
 
     with _lock:
         _teams = TeamManager(mode="host", team_count=2, max_team_count=MAX_TEAMS)
@@ -558,6 +720,14 @@ def reset_for_class_end():
         _phase = "setup"
         _configured = False
         _map_size = "medium"
+<<<<<<< HEAD:apps/game/landflip.py
+        _round_duration_seconds = 60
+        _ends_at = None
+        _round_id += 1
+=======
+        _game_duration_minutes = DEFAULT_DURATION_MINUTES
+        _game_ends_at = None
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:apps/game/landfliip.py
         _tile_owners = {}
         _first_selections = set()
         _last_action_at = {}

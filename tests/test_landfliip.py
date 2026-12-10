@@ -25,6 +25,8 @@ class LandfliipRulesTests(unittest.TestCase):
             _tile_owners={},
             _first_selections=set(),
             _last_action_at={},
+            _game_duration_minutes=landfliip.DEFAULT_DURATION_MINUTES,
+            _game_ends_at=None,
             _roster={
                 "a": {"name": "A", "team_id": 1, "team_name": "1팀"},
                 "b": {"name": "B", "team_id": 2, "team_name": "2팀"},
@@ -48,26 +50,92 @@ class LandfliipRulesTests(unittest.TestCase):
             return landfliip.on_landfliip_tile_claim({"q": q, "r": r})
 
     def test_each_participant_can_claim_any_first_tile_and_capture_opponents(self):
-        self.assertTrue(self.claim("a", 0, 0, 10.0)["ok"])
-        self.assertTrue(self.claim("b", 1, 0, 10.1)["ok"])
+        self.assertTrue(self.claim("a", 9, 9, 10.0)["ok"])
+        self.assertTrue(self.claim("b", 10, 9, 10.1)["ok"])
 
-        result = self.claim("a", 1, 0, 11.1)
+        result = self.claim("a", 10, 9, 11.1)
 
         self.assertTrue(result["ok"])
-        self.assertEqual(landfliip._tile_owners[(1, 0)], 1)
+        self.assertEqual(landfliip._tile_owners[(10, 9)], 1)
 
     def test_later_tiles_must_touch_own_team(self):
-        self.assertTrue(self.claim("a", 0, 0, 10.0)["ok"])
+        self.assertTrue(self.claim("a", 9, 9, 10.0)["ok"])
 
-        result = self.claim("a", 4, 4, 11.1)
+        result = self.claim("a", 7, 7, 11.1)
 
         self.assertFalse(result["ok"])
-        self.assertNotIn((4, 4), landfliip._tile_owners)
+        self.assertNotIn((7, 7), landfliip._tile_owners)
+
+    def test_tile_claim_rejects_coordinates_outside_hex_map(self):
+        result = self.claim("a", 0, 0, 10.0)
+
+        self.assertFalse(result["ok"])
+        self.assertNotIn((0, 0), landfliip._tile_owners)
+
+    def test_participant_state_reports_first_tile_selection(self):
+        self.assertFalse(
+            landfliip._participant_state_locked("a")["has_selected_first_tile"]
+        )
+
+        landfliip._first_selections.add("a")
+
+        self.assertTrue(
+            landfliip._participant_state_locked("a")["has_selected_first_tile"]
+        )
+
+    def test_participant_state_reports_remaining_game_time(self):
+        with (
+            patch.object(landfliip, "_game_ends_at", 100.0),
+            patch.object(landfliip.time, "monotonic", return_value=98.5),
+        ):
+            state = landfliip._participant_state_locked("a")
+
+        self.assertEqual(state["remaining_ms"], 1500)
+
+    def test_start_uses_selected_duration_for_game_deadline(self):
+        landfliip._phase = "setup"
+        with (
+            patch.object(landfliip, "_is_host", return_value=True),
+            patch.object(landfliip.lobby, "get_selected_class_id", return_value=1),
+            patch.object(
+                landfliip.lobby,
+                "online_user_sessions_for_class",
+                return_value=[("a", "A", "sid-a"), ("b", "B", "sid-b")],
+            ),
+            patch.object(landfliip.time, "monotonic", return_value=100.0),
+            patch.object(landfliip, "broadcast_team_state"),
+            patch.object(landfliip.socketio, "emit"),
+            patch.object(landfliip.socketio, "start_background_task") as start_task,
+        ):
+            result = landfliip.on_landfliip_start(
+                {"map_size": "small", "duration_minutes": 3}
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(landfliip._game_duration_minutes, 3)
+        self.assertEqual(landfliip._game_ends_at, 280.0)
+        start_task.assert_called_once_with(landfliip._finish_game_after, 280.0)
+
+    def test_game_finishes_when_duration_expires(self):
+        with (
+            patch.object(landfliip, "_game_ends_at", 100.0),
+            patch.object(landfliip.time, "monotonic", return_value=100.0),
+            patch.object(landfliip.socketio, "sleep"),
+            patch.object(landfliip, "broadcast_team_state"),
+            patch.object(landfliip.socketio, "emit") as emit,
+        ):
+            landfliip._finish_game_after(100.0)
+
+        self.assertEqual(landfliip._phase, "finished")
+        self.assertEqual(
+            emit.call_args.args[1],
+            {"phase": "finished", "map_size": "small", "remaining_ms": 0},
+        )
 
     def test_each_participant_has_a_one_second_cooldown(self):
-        self.assertTrue(self.claim("a", 0, 0, 10.0)["ok"])
+        self.assertTrue(self.claim("a", 9, 9, 10.0)["ok"])
 
-        result = self.claim("a", 1, 0, 10.5)
+        result = self.claim("a", 10, 9, 10.5)
 
         self.assertFalse(result["ok"])
         self.assertEqual(result["retry_after_ms"], 500)
@@ -95,6 +163,61 @@ class LandfliipRulesTests(unittest.TestCase):
 
         self.assertEqual(manager.configure("host", 9), (True, None))
         self.assertFalse(TeamManager().configure("host", 9)[0])
+
+    def test_team_randomize_accepts_socket_payload(self):
+        landfliip._phase = "setup"
+        with (
+            patch.object(landfliip, "_is_host", return_value=True),
+            patch.object(landfliip.lobby, "get_selected_class_id", return_value=1),
+            patch.object(
+                landfliip.lobby,
+                "online_user_sessions_for_class",
+                return_value=[("a", "A", "sid-a"), ("b", "B", "sid-b")],
+            ),
+            patch.object(landfliip, "broadcast_team_state"),
+        ):
+            result = landfliip.on_landfliip_team_randomize(None)
+
+        self.assertTrue(result["ok"])
+
+    def test_participant_team_choice_is_broadcast_to_host(self):
+        landfliip._mode = "participant"
+        landfliip._phase = "setup"
+        self.teams.configure("participant", 2)
+        sessions = [("a", "A", "sid-a"), ("b", "B", "sid-b")]
+
+        with (
+            patch.object(landfliip, "request", SimpleNamespace(sid="sid-a")),
+            patch.object(
+                landfliip.lobby,
+                "get_user_by_sid",
+                return_value=("a", {"class_id": 1}),
+            ),
+            patch.object(landfliip.lobby, "get_selected_class_id", return_value=1),
+            patch.object(
+                landfliip.lobby,
+                "online_user_sessions_for_class",
+                return_value=sessions,
+            ),
+            patch.object(landfliip.socketio, "emit") as emit,
+        ):
+            result = landfliip.on_landfliip_team_choose({"team_id": 2})
+
+        self.assertTrue(result["ok"])
+        host_state = next(
+            call.args[1]
+            for call in emit.call_args_list
+            if call.args[0] == "landfliip_host_state"
+        )
+        self.assertTrue(host_state["ok"])
+        self.assertEqual(
+            next(
+                participant["team_id"]
+                for participant in host_state["participants"]
+                if participant["id"] == "a"
+            ),
+            2,
+        )
 
     def test_team_manager_renames_members_without_changing_assignments(self):
         manager = TeamManager(mode="host", team_count=2)

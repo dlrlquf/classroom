@@ -1,7 +1,28 @@
+<<<<<<< HEAD:static/js/apps/game/landflip_host.js
+const modeSelect = document.querySelector('#landflip-team-mode');
+const teamCountLabel = document.querySelector('#landflip-team-count-label');
+const teamCountSelect = document.querySelector('#landflip-team-count');
+const mapSizeSelect = document.querySelector('#landflip-map-size');
+const roundDurationSelect = document.querySelector('#landflip-round-duration');
+const configureButton = document.querySelector('#landflip-team-configure');
+const randomizeButton = document.querySelector('#landflip-team-randomize');
+const startButton = document.querySelector('#landflip-start');
+const endButton = document.querySelector('#landflip-end');
+const resetButton = document.querySelector('#landflip-reset');
+const seatingHelp = document.querySelector('#landflip-seating-help');
+const status = document.querySelector('#landflip-host-status');
+const teamsContainer = document.querySelector('#landflip-host-teams');
+const boardSection = document.querySelector('#landflip-board-section');
+const roundTimer = document.querySelector('#landflip-round-timer');
+const scoreboard = document.querySelector('#landflip-scoreboard');
+const board = document.querySelector('#landflip-host-board');
+const map = createLandflipMapRenderer(board);
+=======
 const modeSelect = document.querySelector('#landfliip-team-mode');
 const teamCountLabel = document.querySelector('#landfliip-team-count-label');
 const teamCountSelect = document.querySelector('#landfliip-team-count');
 const mapSizeSelect = document.querySelector('#landfliip-map-size');
+const durationSelect = document.querySelector('#landfliip-duration');
 const configureButton = document.querySelector('#landfliip-team-configure');
 const randomizeButton = document.querySelector('#landfliip-team-randomize');
 const startButton = document.querySelector('#landfliip-start');
@@ -14,9 +35,27 @@ const boardSection = document.querySelector('#landfliip-board-section');
 const scoreboard = document.querySelector('#landfliip-scoreboard');
 const board = document.querySelector('#landfliip-host-board');
 const map = createLandfliipMapRenderer(board);
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:static/js/apps/game/landfliip_host.js
 
 let state = null;
 let renderedMapSize = null;
+let roundTimerId = null;
+
+function renderRoundTimer() {
+    if (!state || state.phase !== 'running' || !Number.isFinite(state.ends_at)) {
+        roundTimer.textContent = '';
+        if (roundTimerId) window.clearInterval(roundTimerId);
+        roundTimerId = null;
+        return;
+    }
+    const remaining = Math.max(0, Math.ceil((state.ends_at - Date.now()) / 1000));
+    const minutes = Math.floor(remaining / 60);
+    const seconds = String(remaining % 60).padStart(2, '0');
+    roundTimer.textContent = `남은 시간 ${minutes}:${seconds}`;
+    if (!roundTimerId) {
+        roundTimerId = window.setInterval(renderRoundTimer, 250);
+    }
+}
 
 function showResponse(response, fallback) {
     if (!response || !response.ok) {
@@ -31,9 +70,11 @@ function showResponse(response, fallback) {
 
 function emitAction(event, payload, fallback) {
     status.textContent = '처리 중입니다...';
-    socket.emit(event, payload, (response) => {
+    const acknowledge = (response) => {
         if (showResponse(response, fallback)) syncState();
-    });
+    };
+    if (payload === undefined) socket.emit(event, acknowledge);
+    else socket.emit(event, payload, acknowledge);
 }
 
 function colorsByTeam() {
@@ -47,7 +88,7 @@ function renderScoreboard() {
     state.teams.forEach((team) => {
         const row = document.createElement('li');
         const dot = document.createElement('span');
-        dot.className = 'landfliip-team-dot';
+        dot.className = 'landflip-team-dot';
         dot.style.backgroundColor = team.color;
         const label = document.createElement('span');
         label.textContent = `${team.name}: ${counts.get(team.id) || 0}칸`;
@@ -58,7 +99,7 @@ function renderScoreboard() {
 
 function createTeamCard(team) {
     const card = document.createElement('article');
-    card.className = 'landfliip-team-card';
+    card.className = 'landflip-team-card';
     card.style.setProperty('--team-color', team.color);
     const heading = document.createElement('h3');
     heading.textContent = `${team.name} (${team.member_count}명)`;
@@ -81,7 +122,7 @@ function createTeamCard(team) {
                 select.appendChild(option);
             });
             select.addEventListener('change', () => {
-                emitAction('landfliip_team_assign', {
+                emitAction('landflip_team_assign', {
                     client_id: member.id,
                     team_id: Number(select.value),
                 }, '참가자를 다른 팀으로 옮기지 못했습니다.');
@@ -96,7 +137,7 @@ function createTeamCard(team) {
 
 function createUnassignedCard() {
     const card = document.createElement('article');
-    card.className = 'landfliip-team-card landfliip-unassigned';
+    card.className = 'landflip-team-card landflip-unassigned';
     const heading = document.createElement('h3');
     heading.textContent = `미배정 (${state.unassigned.length}명)`;
     card.appendChild(heading);
@@ -121,7 +162,7 @@ function createUnassignedCard() {
         select.addEventListener('change', () => {
             const teamId = Number(select.value);
             if (!teamId) return;
-            emitAction('landfliip_team_assign', {
+            emitAction('landflip_team_assign', {
                 client_id: participant.id,
                 team_id: teamId,
             }, '참가자를 팀에 배정하지 못했습니다.');
@@ -145,7 +186,7 @@ function renderTeams() {
     } else if (state.phase === 'setup' && state.mode === 'participant'
         && state.unassigned.length) {
         const card = document.createElement('article');
-        card.className = 'landfliip-team-card landfliip-unassigned';
+        card.className = 'landflip-team-card landflip-unassigned';
         const heading = document.createElement('h3');
         heading.textContent = `팀 선택 대기 (${state.unassigned.length}명)`;
         card.appendChild(heading);
@@ -176,12 +217,22 @@ function renderState(nextState, forceMapRefresh) {
     }
     state = nextState;
     const setup = state.phase === 'setup';
+    if (!setup || !roundDurationSelect.dataset.initialized) {
+        roundDurationSelect.value = String(state.round_duration_seconds);
+        roundDurationSelect.dataset.initialized = 'true';
+    }
     modeSelect.value = state.mode;
     teamCountSelect.value = String(Math.max(2, Math.min(8, state.team_count)));
     mapSizeSelect.value = state.map_size;
+    durationSelect.value = String(state.duration_minutes);
     modeSelect.disabled = !setup;
     teamCountSelect.disabled = !setup;
     mapSizeSelect.disabled = !setup;
+<<<<<<< HEAD:static/js/apps/game/landflip_host.js
+    roundDurationSelect.disabled = !setup;
+=======
+    durationSelect.disabled = !setup;
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:static/js/apps/game/landfliip_host.js
     teamCountLabel.hidden = state.mode === 'seating';
     seatingHelp.hidden = !(setup && state.mode === 'seating');
     configureButton.hidden = !setup;
@@ -195,6 +246,7 @@ function renderState(nextState, forceMapRefresh) {
     resetButton.hidden = state.phase !== 'finished';
     renderTeams();
     renderBoard(forceMapRefresh);
+    renderRoundTimer();
     if (state.phase === 'running') {
         status.textContent = '게임 진행 중입니다.';
     } else if (state.phase === 'finished') {
@@ -209,7 +261,7 @@ function renderState(nextState, forceMapRefresh) {
 }
 
 function syncState() {
-    socket.emit('landfliip_sync', (response) => {
+    socket.emit('landflip_sync', (response) => {
         if (response && response.ok) renderState(response, true);
         else if (response && response.message) status.textContent = response.message;
     });
@@ -226,7 +278,7 @@ configureButton.addEventListener('click', () => {
         payload.team_count = Number(teamCountSelect.value);
     }
     emitAction(
-        'landfliip_team_configure',
+        'landflip_team_configure',
         payload,
         '팀 설정을 적용하지 못했습니다.'
     );
@@ -234,7 +286,7 @@ configureButton.addEventListener('click', () => {
 
 randomizeButton.addEventListener('click', () => {
     emitAction(
-        'landfliip_team_randomize',
+        'landflip_team_randomize',
         undefined,
         '참가자를 다시 배정하지 못했습니다.'
     );
@@ -242,31 +294,41 @@ randomizeButton.addEventListener('click', () => {
 
 startButton.addEventListener('click', () => {
     emitAction(
+<<<<<<< HEAD:static/js/apps/game/landflip_host.js
+        'landflip_start',
+        {
+            map_size: mapSizeSelect.value,
+            round_duration_seconds: Number(roundDurationSelect.value),
+=======
         'landfliip_start',
-        { map_size: mapSizeSelect.value },
+        {
+            map_size: mapSizeSelect.value,
+            duration_minutes: Number(durationSelect.value),
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde:static/js/apps/game/landfliip_host.js
+        },
         '게임을 시작하지 못했습니다.'
     );
 });
 
 endButton.addEventListener('click', () => {
-    emitAction('landfliip_end', undefined, '게임을 종료하지 못했습니다.');
+    emitAction('landflip_end', undefined, '게임을 종료하지 못했습니다.');
 });
 
 resetButton.addEventListener('click', () => {
     emitAction(
-        'landfliip_reset',
+        'landflip_reset',
         undefined,
         '팀 설정 화면으로 돌아가지 못했습니다.'
     );
 });
 
-socket.on('landfliip_host_state', renderState);
-socket.on('landfliip_game_state', (gameState) => {
+socket.on('landflip_host_state', renderState);
+socket.on('landflip_game_state', (gameState) => {
     if (!state) return;
     state = { ...state, ...gameState };
     renderState({ ok: true, ...state });
 });
-socket.on('landfliip_tile_changed', (change) => {
+socket.on('landflip_tile_changed', (change) => {
     if (!state || !change) return;
     const team = state.teams.find((item) => item.id === change.team_id);
     if (!team) return;

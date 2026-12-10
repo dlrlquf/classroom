@@ -2,8 +2,6 @@ registerUserApp('drawing', (root) => {
     const scope = createSocketScope();
     const $ = (selector) => root.querySelector(selector);
 
-    const playerList = $('#player-list');
-    const playerCount = $('#player-count');
     const gameStatus = $('#game-status');
     const playArea = $('#play-area');
     const roundTitle = $('#round-title');
@@ -174,15 +172,6 @@ registerUserApp('drawing', (root) => {
     scope.on('game_error', (data) => showError(data.message));
 
     scope.on('game_state', (state) => {
-        const players = state.players || [];
-        playerCount.textContent = String(players.length);
-        playerList.replaceChildren();
-        players.forEach((player) => {
-            const item = document.createElement('li');
-            item.textContent = player.nickname;
-            if (player.solved) item.textContent += ' · 정답 완료';
-            playerList.appendChild(item);
-        });
         if (state.phase === 'lobby') {
             gameStatus.textContent = '호스트가 게임을 준비하고 있습니다.';
         } else if (state.phase === 'playing') {
@@ -213,7 +202,8 @@ registerUserApp('drawing', (root) => {
         replaceDrawing(localStrokes);
         playArea.hidden = false;
         roundTitle.textContent = '라운드 ' + round.number + ' / ' + round.total
-            + ' · ' + round.drawer_name + '님이 그림을 그립니다 (' + round.theme + ')';
+            + ' · ' + (canDraw ? '그림을 그려 주세요' : '그림을 맞혀 보세요')
+            + ' (' + round.theme + ')';
         if (countdownTimer) window.clearInterval(countdownTimer);
         const deadline = performance.now() + round.duration * 1000;
         const updateCountdown = () => {
@@ -224,12 +214,15 @@ registerUserApp('drawing', (root) => {
     });
 
     scope.on('round_finished', (data) => {
-        roundTitle.textContent = '정답: ' + data.word + ' · 그림: ' + data.drawer_name
-            + ' · 정답자 ' + data.solved.length + '명 · ' + data.seconds + '초';
+        roundTitle.textContent = '정답: ' + data.word + ' · ' + data.seconds + '초';
         currentAnswer = null;
         currentRoundNumber = null;
         answerPending = false;
         updateAnswerControls();
+    });
+
+    scope.on('your_turn_to_draw', () => {
+        window.alert('당신이 그릴 차례입니다.');
     });
 
     scope.on('game_finished', (data) => {

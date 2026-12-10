@@ -57,29 +57,37 @@ def _player_list_locked(include_scores=False):
     return players
 
 
-def _public_round_locked():
+def _public_round_locked(include_host_details=False):
     if _round is None:
         return None
-    return {
+    round_state = {
         "number": _round["number"],
         "drawer_sid": _round["drawer_sid"],
-        "drawer_name": _participants[_round["drawer_sid"]],
         "ends_at": _round["ends_at"],
         "duration": _round_duration,
-        "solved_count": len(_round["solved"]),
-        "eligible_count": sum(
-            sid != _round["drawer_sid"] for sid in _players
-        ),
     }
+    if include_host_details:
+        round_state.update(
+            {
+                "drawer_name": _participants[_round["drawer_sid"]],
+                "solved_count": len(_round["solved"]),
+                "eligible_count": sum(
+                    sid != _round["drawer_sid"] for sid in _players
+                ),
+            }
+        )
+    return round_state
 
 
 def _game_state_locked(include_scores=False):
-    return {
+    state = {
         "phase": _phase,
         "theme": _theme_name,
-        "round": _public_round_locked(),
-        "players": _player_list_locked(include_scores=include_scores),
+        "round": _public_round_locked(include_host_details=include_scores),
     }
+    if include_scores:
+        state["players"] = _player_list_locked(include_scores=True)
+    return state
 
 
 def _host_game_state_locked():
@@ -210,11 +218,6 @@ def _finish_round(round_id=None):
                 "seconds": round(elapsed, 1),
             }
         )
-        solved_names = [
-            _participants[sid]
-            for sid in finished["solved"]
-            if sid in _participants
-        ]
         _round = None
         _round_index += 1
         next_round = _make_round_locked()
@@ -226,8 +229,6 @@ def _finish_round(round_id=None):
             {
                 "number": finished["number"],
                 "word": finished["word"],
-                "drawer_name": _participants[finished["drawer_sid"]],
-                "solved": solved_names,
                 "seconds": round(elapsed, 1),
             },
         )
@@ -243,6 +244,11 @@ def _finish_round(round_id=None):
             )
         else:
             _broadcast_round(next_round)
+            socketio.emit(
+                "your_turn_to_draw",
+                {},
+                to=next_round["drawer_sid"],
+            )
     return True
 
 
@@ -251,11 +257,18 @@ def _broadcast_round(round_data):
         if _round is None or _round["id"] != round_data["id"]:
             return
         public_round = {
-            key: value for key, value in round_data.items() if key != "word"
+            key: value
+            for key, value in round_data.items()
+            if key not in ("word", "drawer_name")
         }
         public_round["answer"] = round_data["word"]
+        host_round = {
+            key: value for key, value in round_data.items() if key != "word"
+        }
+        host_round["answer"] = round_data["word"]
         _emit_to_hosts("drawing_cleared", {})
         socketio.emit("round_started", public_round)
+        _emit_to_hosts("host_round_started", host_round)
         _emit_game_state()
         socketio.start_background_task(
             _round_timer, round_data["id"], round_data["duration"]
@@ -282,12 +295,12 @@ def on_host_join():
         _host_sids.add(request.sid)
         data = _host_game_state_locked()
         strokes = list(_strokes)
-        current_round = _public_round_locked()
+        current_round = _public_round_locked(include_host_details=True)
         total_rounds = len(_order)
     socketio.emit("host_game_state", data, to=request.sid)
     if current_round is not None:
         socketio.emit(
-            "round_started",
+            "host_round_started",
             {**current_round, "total": total_rounds},
             to=request.sid,
         )
@@ -363,12 +376,13 @@ def resend_game_view(sid):
     with _lock:
         if _round is None:
             return
-        public_round = _public_round_locked()
-        answer = _round["word"]
         is_host = sid in _host_sids
+        public_round = _public_round_locked(include_host_details=is_host)
+        answer = _round["word"]
         strokes = list(_strokes) if is_host else None
+    event_name = "host_round_started" if is_host else "round_started"
     socketio.emit(
-        "round_started",
+        event_name,
         {**public_round, "total": len(_order), "answer": answer},
         to=sid,
     )

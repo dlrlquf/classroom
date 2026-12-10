@@ -638,6 +638,10 @@ section {
     cursor: pointer;
 }
 
+.whackamole-board[hidden] {
+    display: none;
+}
+
 .whackamole-player-info {
     max-width: 760px;
     margin-top: 16px;
@@ -1480,6 +1484,22 @@ section {
     padding: 16px;
 }
 
+.user-page.landfliip-team-background {
+    background-color: color-mix(
+        in srgb,
+        var(--landfliip-team-color) 50%,
+        var(--bg)
+    );
+}
+
+.user-page.landfliip-team-background main {
+    background-color: color-mix(
+        in srgb,
+        var(--landfliip-team-color) 50%,
+        var(--surface)
+    );
+}
+
 .user-page input,
 .user-page button,
 .user-page select {
@@ -1546,22 +1566,22 @@ section {
     }
 }
 
-.landfliip-controls,
-.landfliip-team-options {
+.landflip-controls,
+.landflip-team-options {
     display: flex;
     flex-wrap: wrap;
     align-items: end;
     gap: 12px;
 }
 
-.landfliip-controls label {
+.landflip-controls label {
     display: grid;
     gap: 5px;
     font-weight: 600;
 }
 
-.landfliip-controls select,
-.landfliip-unassigned select {
+.landflip-controls select,
+.landflip-unassigned select {
     min-height: 42px;
     padding: 8px 12px;
     border: 1px solid var(--border);
@@ -1571,13 +1591,13 @@ section {
     font: inherit;
 }
 
-.landfliip-teams {
+.landflip-teams {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
     gap: 12px;
 }
 
-.landfliip-team-card {
+.landflip-team-card {
     min-width: 0;
     padding: 14px;
     border: 1px solid var(--border);
@@ -1586,29 +1606,29 @@ section {
     background: var(--surface);
 }
 
-.landfliip-team-card h3 {
+.landflip-team-card h3 {
     margin: 0;
 }
 
-.landfliip-team-card ul {
+.landflip-team-card ul {
     display: grid;
     gap: 6px;
     margin: 10px 0 0;
     padding-left: 20px;
 }
 
-.landfliip-unassigned {
+.landflip-unassigned {
     border-style: dashed;
 }
 
-.landfliip-unassigned li {
+.landflip-unassigned li {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
 }
 
-.landfliip-scoreboard {
+.landflip-scoreboard {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -1617,7 +1637,7 @@ section {
     list-style: none;
 }
 
-.landfliip-scoreboard li {
+.landflip-scoreboard li {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1628,14 +1648,14 @@ section {
     font-weight: 600;
 }
 
-.landfliip-team-dot {
+.landflip-team-dot {
     width: 14px;
     height: 14px;
     flex: 0 0 14px;
     border-radius: 50%;
 }
 
-.landfliip-board {
+.landflip-board {
     max-width: 100%;
     max-height: 70vh;
     overflow: auto;
@@ -1645,31 +1665,31 @@ section {
     touch-action: manipulation;
 }
 
-.landfliip-board svg {
+.landflip-board svg {
     display: block;
     width: 100%;
     min-width: 620px;
     height: auto;
 }
 
-.landfliip-tile-shape {
+.landflip-tile-shape {
     stroke: #9ca3af;
     stroke-width: 1;
     transition: fill 120ms ease;
 }
 
-.landfliip-tile[role="button"] {
+.landflip-tile[role="button"] {
     cursor: pointer;
     outline: none;
 }
 
-.landfliip-tile[role="button"]:hover .landfliip-tile-shape,
-.landfliip-tile[role="button"]:focus-visible .landfliip-tile-shape {
+.landflip-tile[role="button"]:hover .landflip-tile-shape,
+.landflip-tile[role="button"]:focus-visible .landflip-tile-shape {
     stroke: #111827;
     stroke-width: 3;
 }
 
-.landfliip-team-options button {
+.landflip-team-options button {
     min-width: 120px;
     min-height: 56px;
     padding: 8px 14px;
@@ -1682,24 +1702,40 @@ section {
     cursor: pointer;
 }
 
-.landfliip-team-options button:disabled {
+.landflip-team-options button:disabled {
     cursor: not-allowed;
     opacity: 0.55;
 }
 
-.landfliip-my-team {
+.landflip-my-team {
     padding: 12px 16px;
     border-left: 6px solid var(--team-color, var(--primary));
     border-radius: 8px;
     background: var(--primary-soft);
 }
 
+<<<<<<< HEAD
+.landflip-my-team h2,
+.landflip-my-team p {
+=======
+.landfliip-remaining-time {
+    margin: 12px 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--primary-soft);
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    text-align: center;
+}
+
 .landfliip-my-team h2,
 .landfliip-my-team p {
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde
     margin-top: 0;
 }
 
-.landfliip-my-team ul {
+.landflip-my-team ul {
     display: flex;
     flex-wrap: wrap;
     gap: 6px 20px;
@@ -1708,11 +1744,11 @@ section {
 }
 
 @media (max-width: 600px) {
-    .landfliip-board svg {
+    .landflip-board svg {
         min-width: 480px;
     }
 
-    .landfliip-team-options {
+    .landflip-team-options {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }

@@ -258,7 +258,7 @@ socket.on('host_game_finished', (data) => {
     }
 });
 socket.on('round_finished', () => renderScoreboard(latestPlayers, true));
-socket.on('round_started', (round) => {
+socket.on('host_round_started', (round) => {
     adminStatus.textContent = '라운드 ' + round.number + ' / ' + round.total
         + ' · ' + round.drawer_name + '님이 그림을 그리고 있습니다.';
     replaceDrawing([]);

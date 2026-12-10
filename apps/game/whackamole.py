@@ -13,14 +13,19 @@ HOLE_COUNT = 10
 SCORE_UNITS_PER_POINT = 10_000
 MOLE_SCORE_UNITS_PER_MS = 10
 HAMMER_HIDDEN_SCORE_UNITS_PER_MS = 1
+<<<<<<< HEAD
 HAMMER_HIT_SCORE_UNITS = 5 * SCORE_UNITS_PER_POINT
+ROLE_ANNOUNCEMENT_SECONDS = 2.5
+=======
+HAMMER_HIT_SCORE_UNITS = 3 * SCORE_UNITS_PER_POINT
+>>>>>>> 428a11226cadd6b45b8e8cf3bb2f7b61af4d1fde
 
 _lock = threading.RLock()
 _phase = "waiting"
 _game_id = 0
 _current_round = 0
 _round_duration_seconds = 30
-_minimum_mole_exposure_ms = 1000
+_minimum_mole_exposure_ms = 300
 _game_completed = False
 _competition_mode = "league"
 _competition_game_count = 5
@@ -412,7 +417,13 @@ def _tournament_bracket_locked():
         bracket.append(
             _tournament_round_payload_locked(
                 current_round,
-                "진행 중" if _phase == "playing" else "중단",
+                (
+                    "진행 중"
+                    if _phase == "playing"
+                    else "역할 안내 중"
+                    if _phase == "starting"
+                    else "중단"
+                ),
             )
         )
     return bracket
@@ -877,7 +888,7 @@ def on_whackamole_sync():
         if participant is not None:
             participant["sid"] = request.sid
         state = _participant_state_locked(client_id, user["name"])
-        if state["phase"] == "playing" and state["room"] is not None:
+        if state["phase"] in ("playing", "starting") and state["room"] is not None:
             join_room(state["room"])
         return state
 
@@ -899,9 +910,9 @@ def on_whackamole_start(data=None):
         return {"ok": False, "message": "호스트만 게임을 시작할 수 있습니다."}
     duration = data.get("round_duration_seconds") if isinstance(data, dict) else None
     minimum_mole_exposure = (
-        data.get("minimum_mole_exposure_seconds", 1)
+        data.get("minimum_mole_exposure_seconds", 0.3)
         if isinstance(data, dict)
-        else 1
+        else 0.3
     )
     competition_mode = (
         data.get("competition_mode", "league")
@@ -926,11 +937,13 @@ def on_whackamole_start(data=None):
         }
     if (
         isinstance(minimum_mole_exposure, bool)
-        or minimum_mole_exposure not in (0.5, 1, 1.5, 2)
+        or minimum_mole_exposure not in tuple(
+            step / 10 for step in range(1, 11)
+        )
     ):
         return {
             "ok": False,
-            "message": "두더지 최소 노출 시간은 0.5초부터 2초까지 0.5초 단위로 설정해 주세요.",
+            "message": "두더지 최소 노출 시간은 0.1초부터 1초까지 0.1초 단위로 설정해 주세요.",
         }
     if competition_mode not in ("tournament", "league"):
         return {"ok": False, "message": "진행 방식을 선택해 주세요."}
@@ -942,7 +955,7 @@ def on_whackamole_start(data=None):
         return {"ok": False, "message": "게임 횟수는 1 이상의 정수로 설정해 주세요."}
 
     with _lock:
-        if _phase == "playing":
+        if _phase in ("playing", "starting"):
             return {"ok": False, "message": "이미 게임이 진행 중입니다."}
 
     participants = [
@@ -955,7 +968,7 @@ def on_whackamole_start(data=None):
     random.shuffle(participants)
 
     with _lock:
-        if _phase == "playing":
+        if _phase in ("playing", "starting"):
             return {"ok": False, "message": "이미 게임이 진행 중입니다."}
 
         _game_id += 1
@@ -1145,13 +1158,16 @@ def _run_round_timer(game_id):
                 _swap_roles_locked()
                 _reset_room_states_locked()
                 _stunned_until.clear()
-                _set_round_deadline_locked()
+                _phase = "starting"
+                _round_deadline = None
+                _ends_at = None
                 state = _state_locked()
                 participant_states = _participant_states_locked()
                 assignments = {
                     client_id: dict(assignment)
                     for client_id, assignment in _assignments.items()
                 }
+                next_event = "whackamole_role_announcement"
                 next_round = True
             else:
                 if _competition_mode == "league":
@@ -1228,13 +1244,16 @@ def _run_round_timer(game_id):
                     _current_round = 1
                     _configure_matches_locked(pairs, byes, eliminated)
                     _stunned_until.clear()
-                    _set_round_deadline_locked()
+                    _phase = "starting"
+                    _round_deadline = None
+                    _ends_at = None
                     state = _state_locked()
                     participant_states = _participant_states_locked()
                     assignments = {
                         client_id: dict(assignment)
                         for client_id, assignment in _assignments.items()
                     }
+                    next_event = "whackamole_role_announcement"
                     next_round = True
 
                 if not competition_finished:
@@ -1252,7 +1271,7 @@ def _run_round_timer(game_id):
                 if competition_finished:
                     next_round = False
                 else:
-                    next_event = "whackamole_round_started"
+                    next_event = "whackamole_role_announcement"
             winner_name = _winner_name_locked()
 
         if next_round:
@@ -1263,6 +1282,26 @@ def _run_round_timer(game_id):
                 assignments,
                 background=True,
             )
+            if next_event == "whackamole_role_announcement":
+                socketio.sleep(ROLE_ANNOUNCEMENT_SECONDS)
+                with _lock:
+                    if _phase != "starting" or _game_id != game_id:
+                        return
+                    _phase = "playing"
+                    _set_round_deadline_locked()
+                    state = _state_locked()
+                    participant_states = _participant_states_locked()
+                    assignments = {
+                        client_id: dict(assignment)
+                        for client_id, assignment in _assignments.items()
+                    }
+                _dispatch_competition_state(
+                    "whackamole_round_started",
+                    state,
+                    participant_states,
+                    assignments,
+                    background=True,
+                )
             continue
 
         socketio.emit(
@@ -1283,8 +1322,10 @@ def _run_score_timer(game_id):
     while True:
         socketio.sleep(0.1)
         with _lock:
-            if _phase != "playing" or _game_id != game_id:
+            if _phase not in ("playing", "starting") or _game_id != game_id:
                 return
+            if _phase == "starting":
+                continue
             _update_all_room_scores_locked()
             state = _state_locked()
             score_updates = [
@@ -1608,7 +1649,7 @@ def on_whackamole_stop():
         return {"ok": False, "message": "호스트만 게임을 종료할 수 있습니다."}
 
     with _lock:
-        if _phase != "playing":
+        if _phase not in ("playing", "starting"):
             return {"ok": False, "message": "진행 중인 두더지 잡기 게임이 없습니다."}
         _update_all_room_scores_locked()
         _phase = "ended"

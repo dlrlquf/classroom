@@ -276,6 +276,19 @@ class WhackamoleEventsTests(unittest.TestCase):
             sum(call.args[0] == "whackamole_started" for call in emit.call_args_list),
             4,
         )
+        self.assertEqual(result["minimum_mole_exposure_ms"], 300)
+
+    def test_start_rejects_minimum_mole_exposure_outside_tenths(self):
+        with patch.object(whackamole, "_is_host", return_value=True):
+            for value in (0.05, 0.25, 1.1):
+                with self.subTest(value=value):
+                    result = whackamole.on_whackamole_start({
+                        "round_duration_seconds": 10,
+                        "minimum_mole_exposure_seconds": value,
+                    })
+
+                    self.assertFalse(result["ok"])
+                    self.assertIn("0.1초부터 1초", result["message"])
 
     def test_host_pairs_online_users_and_assigns_odd_user_a_bye(self):
         sessions = [
@@ -352,7 +365,7 @@ class WhackamoleEventsTests(unittest.TestCase):
                 },
             }],
         )
-        self.assertEqual(started["minimum_mole_exposure_ms"], 1000)
+        self.assertEqual(started["minimum_mole_exposure_ms"], 300)
         self.assertEqual(started["unpaired"], [{
             "client_id": "three",
             "name": "Three",
@@ -428,7 +441,7 @@ class WhackamoleEventsTests(unittest.TestCase):
                     ("hammer", "Hammer", "sid-hammer"),
                 ],
             ),
-            patch("apps.game.whackamole.socketio.sleep"),
+            patch("apps.game.whackamole.socketio.sleep") as sleep,
             patch.object(
                 whackamole.socketio,
                 "server",
@@ -448,6 +461,29 @@ class WhackamoleEventsTests(unittest.TestCase):
                 call for call in emit.call_args_list
                 if call.args[0] == "whackamole_round_started"
             ]
+            role_events = [
+                call for call in emit.call_args_list
+                if call.args[0] == "whackamole_role_announcement"
+            ]
+            self.assertEqual(len(role_events), 2)
+            self.assertEqual(
+                {
+                    call.kwargs["to"]: call.args[1]["role"]
+                    for call in role_events
+                },
+                {"sid-mole": "hammer", "sid-hammer": "mole"},
+            )
+            self.assertTrue(
+                all(call.args[1]["phase"] == "starting" for call in role_events)
+            )
+            self.assertTrue(
+                all(call.args[1]["phase"] == "playing" for call in round_events)
+            )
+            self.assertLess(
+                emit.call_args_list.index(role_events[0]),
+                emit.call_args_list.index(round_events[0]),
+            )
+            sleep.assert_any_call(whackamole.ROLE_ANNOUNCEMENT_SECONDS)
             self.assertEqual(
                 {
                     call.kwargs["to"]: call.args[1]["role"]
@@ -633,7 +669,7 @@ class WhackamoleEventsTests(unittest.TestCase):
         self.assertEqual(result["state"]["last_swing"], "hit")
         self.assertTrue(result["state"]["mole_visible"])
         self.assertTrue(result["state"]["mole_stunned"])
-        self.assertEqual(scores["hammer"], 50_000)
+        self.assertEqual(scores["hammer"], 30_000)
         self.assertEqual(stunned_until["mole"], 6_000)
         self.assertFalse(blocked["ok"])
         self.assertEqual(blocked["stun_remaining_ms"], 1_000)
